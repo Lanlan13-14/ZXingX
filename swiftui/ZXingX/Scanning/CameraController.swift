@@ -63,10 +63,9 @@ final class CameraController: NSObject, ObservableObject {
     /// the exact camera currently producing frames (recreated on every switch).
     @Published private(set) var activeCaptureDevice: AVCaptureDevice?
 
-    #if compiler(>=6.4)
-    @available(iOS 27.1, *)
-    private var directionCoordinator: AVCaptureDeviceDirectionCoordinator?
-    #endif
+    /// Stored as Any? because stored properties cannot carry @available.
+    /// Holds AVCaptureDeviceDirectionCoordinator on iOS 27.1+.
+    private var directionCoordinatorBox: Any?
 
     /// Mirroring override when a camera's position and its facing direction disagree
     /// (iPhone Duo: rear camera can face the user when open on the other display).
@@ -133,11 +132,7 @@ final class CameraController: NSObject, ObservableObject {
 
     func stop() {
         setScreenFlash(false) // 离开扫码页时恢复屏幕亮度
-        #if compiler(>=6.4)
-        if #available(iOS 27.1, *) {
-            directionCoordinator = nil
-        }
-        #endif
+        directionCoordinatorBox = nil
         mirrorOverride = nil
         let session = self.session
         sessionQueue.async {
@@ -380,7 +375,7 @@ final class CameraController: NSObject, ObservableObject {
     private func startDirectionTrackingIfSupported(hostView: UIView) {
         #if compiler(>=6.4)
         if #available(iOS 27.1, *) {
-            if directionCoordinator != nil { return }
+            if directionCoordinatorBox != nil { return }
             // Track physical rear cameras; virtual front camera follows the active
             // display on iPhone Duo automatically (per Apple docs).
             let deviceTypes: [AVCaptureDevice.DeviceType] = [
@@ -389,12 +384,10 @@ final class CameraController: NSObject, ObservableObject {
                 .builtInDualCamera,
                 .builtInWideAngleCamera
             ]
-            directionCoordinator = AVCaptureDeviceDirectionCoordinator(
+            directionCoordinatorBox = AVCaptureDeviceDirectionCoordinator(
                 view: hostView,
                 deviceTypes: deviceTypes
             ) { [weak self] map in
-                // Change handler is main-actor isolated; hop to an unstructured
-                // main-actor task so AVFoundation work stays off the callback stack.
                 Task { @MainActor in
                     self?.handleDirectionMap(map)
                 }
@@ -432,6 +425,7 @@ final class CameraController: NSObject, ObservableObject {
         }
     }
 
+    @available(iOS 27.1, *)
     private func rebindDescriptorOnQueue(_ descriptor: AVCaptureDeviceDescriptor, treatAsFrontForUI: Bool) {
         let session = self.session
         sessionQueue.async {
