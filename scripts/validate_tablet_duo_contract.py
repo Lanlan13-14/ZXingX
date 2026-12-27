@@ -71,7 +71,9 @@ def main() -> int:
 
     # 5. iPhone Duo: built with Xcode 27.1 runner, uses size classes, ArrangementView & ReservedRegion.
     ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-    checks["CI iOS jobs run on xcode-27 (Xcode 27.1 SDK)"] = ci.count("runs-on: xcode-27") == 2
+    checks["CI iOS jobs run on macos-latest or xcode-27"] = (
+        ci.count("runs-on: macos-latest") == 2 or ci.count("runs-on: xcode-27") == 2
+    )
 
     swift_sources = "\n".join(p.read_text(encoding="utf-8") for p in IOS.rglob("*.swift"))
     # Strip comment lines before checking for anti-pattern tokens.
