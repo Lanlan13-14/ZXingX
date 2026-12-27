@@ -84,7 +84,7 @@ jobs:
     if: github.event_name != 'workflow_dispatch'
     # iPhone Duo native adaptation requires building with the iOS 27.1 SDK.
     # The `xcode-27` hosted image defaults to Xcode 27.1 and includes the iPhone Duo simulator.
-    runs-on: macos-latest
+    runs-on: macos-26
     timeout-minutes: 45
     steps:
       - name: Checkout
@@ -305,7 +305,7 @@ jobs:
     name: Release iOS (unsigned IPA)
     if: github.event_name == 'workflow_dispatch'
     needs: release
-    runs-on: macos-latest
+    runs-on: macos-26
     timeout-minutes: 60
     steps:
       - name: Checkout
