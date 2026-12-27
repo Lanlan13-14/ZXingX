@@ -15,7 +15,7 @@ import SwiftUI
 struct ToolbarVerticalEdgeReader: View {
     private let content: (HorizontalEdge?) -> AnyView
 
-    init(@ViewBuilder content: @escaping (HorizontalEdge?) -> some View) {
+    init<C: View>(@ViewBuilder content: @escaping (HorizontalEdge?) -> C) {
         self.content = { value in AnyView(content(value)) }
     }
 
