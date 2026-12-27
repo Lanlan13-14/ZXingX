@@ -2,12 +2,11 @@
 //  ScanResultView.swift
 //  ZXingX (iOS)
 //
-//  Port of ScanResultActivity: nav title 扫描结果 (system back chevron +
-//  native edge-swipe replace the custom EdgeSwipeBackController), content
-//  card with the full text, type chip (链接/文本), 复制 / 分享 row and a
-//  full-width 打开 button for URLs only.
-//  Copy feedback uses a transient toast (iOS has no Toast; light overlay is
-//  the standard approach).
+//  Port of ScanResultActivity, adapted per Apple iPhone Duo guidance:
+//  - Sizes from the containing GeometryReader (never UIScreen.main or fixed sizes).
+//  - Uses system NavigationStack bar (adapts vertically on Duo automatically).
+//  - Keeps content inside safe areas (handles asymmetric side bars) and caps
+//    readable text width without hardcoding device assumptions.
 //
 
 import SwiftUI
@@ -16,61 +15,68 @@ struct ScanResultView: View {
 
     let text: String
 
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var showCopiedToast = false
     @State private var shareItem: SharePayload?
 
     private var isURL: Bool { ScanResultLogic.isHttpURL(text) }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                typeChip
+        GeometryReader { proxy in
+            let maxContentWidth = min(
+                DuoLayout.readableColumnMaxWidth,
+                max(220, proxy.size.width - proxy.safeAreaInsets.leading - proxy.safeAreaInsets.trailing - 32)
+            )
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    typeChip
 
-                Text(ScanResultLogic.displayText(text, emptyFallback: "未识别到有效内容"))
-                    .font(.system(size: 16))
-                    .foregroundStyle(Color(uiColor: .label))
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(16)
-                    .background(
-                        Color(uiColor: .secondarySystemGroupedBackground),
-                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    )
+                    Text(ScanResultLogic.displayText(text, emptyFallback: "未识别到有效内容"))
+                        .font(.system(size: 16))
+                        .foregroundStyle(Color(uiColor: .label))
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(16)
+                        .background(
+                            Color(uiColor: .secondarySystemGroupedBackground),
+                            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        )
 
-                HStack(spacing: 12) {
-                    Button {
-                        copyResult()
-                    } label: {
-                        Label("复制", systemImage: "doc.on.doc")
-                            .frame(maxWidth: .infinity)
+                    HStack(spacing: 12) {
+                        Button {
+                            copyResult()
+                        } label: {
+                            Label("复制", systemImage: "doc.on.doc")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+
+                        Button {
+                            shareResult()
+                        } label: {
+                            Label("分享", systemImage: "square.and.arrow.up")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
                     }
-                    .buttonStyle(.borderedProminent)
 
-                    Button {
-                        shareResult()
-                    } label: {
-                        Label("分享", systemImage: "square.and.arrow.up")
-                            .frame(maxWidth: .infinity)
+                    if isURL {
+                        Button {
+                            openResult()
+                        } label: {
+                            Label("打开", systemImage: "safari")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
                     }
-                    .buttonStyle(.bordered)
                 }
-
-                if isURL {
-                    Button {
-                        openResult()
-                    } label: {
-                        Label("打开", systemImage: "safari")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.bordered)
-                }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 20)
+                .frame(maxWidth: maxContentWidth)
+                .frame(maxWidth: .infinity)
             }
-            .padding(20)
-            // iPad: cap the column at a readable width, centered.
-            .frame(maxWidth: 640)
-            .frame(maxWidth: .infinity)
         }
-        .background(Color(uiColor: .systemGroupedBackground))
+        .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
         .navigationTitle("扫描结果")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $shareItem) { item in
@@ -97,7 +103,7 @@ struct ScanResultView: View {
             )
     }
 
-    // MARK: - Actions (ScanResultActivity.copyResult / shareResult / openResult)
+    // MARK: - Actions
 
     private func copyResult() {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
@@ -122,8 +128,6 @@ struct ScanResultView: View {
     }
 }
 
-/// Identifiable wrapper so .sheet(item:) re-triggers for repeated shares
-/// of identical strings.
 struct SharePayload: Identifiable {
     let id = UUID()
     let items: [Any]

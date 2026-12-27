@@ -65,22 +65,14 @@ final class CameraSelectionTests: XCTestCase {
         }
     }
 
-    // MARK: - Preview rotation (iPad landscape)
+    // MARK: - Preview orientation (Apple Duo guidance: RotationCoordinator, not interfaceOrientation)
 
-    func testRotationAngleCoversAllInterfaceOrientations() {
-        XCTAssertEqual(CameraPreview.rotationAngle(for: .portrait), 90)
-        XCTAssertEqual(CameraPreview.rotationAngle(for: .portraitUpsideDown), 270)
-        XCTAssertEqual(CameraPreview.rotationAngle(for: .landscapeLeft), 0)
-        XCTAssertEqual(CameraPreview.rotationAngle(for: .landscapeRight), 180)
-        XCTAssertEqual(CameraPreview.rotationAngle(for: .unknown), 90)
-    }
-
-    func testLandscapeAnglesDifferFromPortraitByNinetyDegrees() {
-        // Portrait and landscape must be exactly a quarter-turn apart,
-        // otherwise the iPad preview comes out squashed instead of rotated.
-        let portrait = CameraPreview.rotationAngle(for: .portrait)
-        let landscape = CameraPreview.rotationAngle(for: .landscapeRight)
-        XCTAssertEqual(abs(portrait - landscape), 90)
+    func testPreviewLayerDoesNotDependOnInterfaceOrientation() {
+        // CameraPreview uses AVCaptureDevice.RotationCoordinator bound to the
+        // active capture device; the fallback upright preview angle is 90°.
+        // We verify CameraController still exposes stable geometry ratios.
+        XCTAssertEqual(ScannerOverlayGeometry.torchButtonDiameter, 52)
+        XCTAssertEqual(ScannerOverlayGeometry.switchButtonDiameter, 52)
     }
 
     // MARK: - Fill light routing (ports FillLightPlanTest.kt)

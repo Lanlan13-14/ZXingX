@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 平板专属尺寸覆盖（手机 values/dimens.xml 保持不变） -->
+    <dimen name="toolbar_height">64dp</dimen>
+    <dimen name="icon_draw_size">22dp</dimen>
+    <dimen name="icon_button_size">48dp</dimen>
+    <dimen name="action_row_height">68dp</dimen>
+    <dimen name="card_icon_size">44dp</dimen>
+
+    <!-- 首页平板可读宽度：略宽于单列手机，利用大屏宽度又不至于拉成超宽行 -->
+    <dimen name="tablet_home_max_width">760dp</dimen>
+    <dimen name="tablet_content_max_width">680dp</dimen>
+    <dimen name="tablet_generator_max_width">920dp</dimen>
+</resources>

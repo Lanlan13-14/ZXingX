@@ -2,15 +2,17 @@
 //  AppDelegate.swift
 //  ZXingX (iOS)
 //
-//  Handles the Home Screen quick action "扫一扫" — the iOS counterpart of
-//  the Android Quick Settings tile (QuickScanTileService), which jumps
-//  straight into continuous scanning.
-//
-//  Delivery paths covered:
-//  - cold start: launchOptions[.shortcutItem] / scene connection options
-//  - warm tap:   application(_:performActionFor:completionHandler:)
+//  Handles:
+//  - Home Screen quick action "扫一扫" (unchanged).
+//  - iPhone Duo orientation policy per Apple HIG & Tech Talk 111461:
+//      * Ordinary iPhone (single display): keeps portrait-only (matches Info.plist).
+//      * iPhone Duo (folding hinge detected via ReservedRegion): supports all
+//        four orientations so outer-display tent/landscape poses and the inner
+//        display work naturally (inner display adapts regardless of plist).
+//      * iPad: supports all four orientations (already in Info.plist ~ipad).
 //
 
+import SwiftUI
 import UIKit
 
 final class AppDelegate: NSObject, UIApplicationDelegate {
@@ -18,7 +20,6 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     /// Quick action type declared in Info.plist UIApplicationShortcutItems.
     static let quickScanType = "com.lanlan13.zxingx.quickscan"
 
-    /// Attached by ZXingXApp once the view tree owns the Router.
     var router: Router? {
         didSet { flushPendingIfPossible() }
     }
@@ -32,7 +33,6 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         if let item = launchOptions?[.shortcutItem] as? UIApplicationShortcutItem,
            item.type == AppDelegate.quickScanType {
             pendingQuickScan = true
-            // Return false so the system does not also invoke performActionFor.
             return false
         }
         return true
@@ -46,10 +46,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         if let item = options.shortcutItem, item.type == AppDelegate.quickScanType {
             pendingQuickScan = true
         }
-        let config = UISceneConfiguration(
-            name: nil,
-            sessionRole: connectingSceneSession.role
-        )
+        let config = UISceneConfiguration(name: nil, sessionRole: connectingSceneSession.role)
         return config
     }
 
@@ -65,6 +62,33 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         pendingQuickScan = true
         flushPendingIfPossible()
         completionHandler(true)
+    }
+
+    /// Dynamic orientation mask: iPad and folding-hinge devices (iPhone Duo)
+    /// allow all four orientations; ordinary single-display iPhones stay portrait-only.
+    /// UIApplicationDelegate callbacks are invoked on the main thread.
+    @MainActor
+    func application(
+        _ application: UIApplication,
+        supportedInterfaceOrientationsFor window: UIWindow?
+    ) -> UIInterfaceOrientationMask {
+        if DuoCapability.hasFoldingHinge(in: window) {
+            return .all
+        }
+        // iPad keeps its Info.plist ~ipad orientations (all); ordinary iPhone -> portrait.
+        if let window {
+            let h = window.traitCollection.horizontalSizeClass
+            let v = window.traitCollection.verticalSizeClass
+            if h == .regular && v == .regular {
+                return .all
+            }
+            // Size-class may be compact during transitional launch on iPad; use Info.plist
+            // default by falling back to idiom for orientation permission only (never layout).
+            if window.traitCollection.userInterfaceIdiom == .pad {
+                return .all
+            }
+        }
+        return .portrait
     }
 
     private func flushPendingIfPossible() {

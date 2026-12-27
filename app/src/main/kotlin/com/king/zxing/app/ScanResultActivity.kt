@@ -28,11 +28,20 @@ class ScanResultActivity : AppCompatActivity() {
     private lateinit var swipeBack: EdgeSwipeBackController
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        TabletUi.installEarlyOrientation(this)
         super.onCreate(savedInstanceState)
         TabletUi.applyOrientation(this)
         setContentView(R.layout.activity_scan_result)
-        TabletUi.applyContentWidth(this, findViewById(R.id.scroll))
-        TabletUi.applyContentWidth(this, findViewById(R.id.actionBar))
+        // 平板布局（layout-w600dp）已通过 layout_constraintWidth_max 限宽居中，
+        // 此处仅在平板未命中平板布局（如特殊配置）时兜底；手机不执行任何宽度修改。
+        if (TabletUi.isTablet(this)) {
+            val scroll = findViewById<android.view.View>(R.id.scroll)
+            val lp = scroll.layoutParams as? androidx.constraintlayout.widget.ConstraintLayout.LayoutParams
+            if (lp == null || lp.width != 0) {
+                TabletUi.applyContentWidth(this, scroll, TabletUi.CONTENT_MAX_WIDTH_DP)
+                TabletUi.applyContentWidth(this, findViewById(R.id.actionBar), TabletUi.CONTENT_MAX_WIDTH_DP)
+            }
+        }
         swipeBack = EdgeSwipeBackController.install(this)
 
         // Default result for any cancelled/committed back path.

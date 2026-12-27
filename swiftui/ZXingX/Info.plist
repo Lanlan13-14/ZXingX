@@ -22,9 +22,16 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>UILaunchScreen</key>
 	<dict/>
+	<!-- Base plist declares all orientations so iPhone Duo (fold/unfold, outer tent
+	     pose, inner display) is not constrained by plist∩delegate intersection;
+	     AppDelegate.supportedInterfaceOrientationsFor restricts ordinary single-screen
+	     iPhones back to portrait while allowing all orientations on iPhone Duo & iPad. -->
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationPortraitUpsideDown</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
 	<key>UISupportedInterfaceOrientations~ipad</key>
 	<array>

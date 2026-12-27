@@ -2,14 +2,16 @@
 //  HomeView.swift
 //  ZXingX (iOS)
 //
-//  Port of MainActivity (activity_main.xml): large-title "扫一扫", grouped
-//  sections 扫描 / 生成, card rows = icon badge + title + description + chevron.
-//  iOS idiom: inset-grouped List with NavigationLink rows — same information
-//  hierarchy, native look and feel (highlight, chevron, swipe back).
-//
-//  The palette comes straight from UIColor system semantics, which are exactly
-//  the values the Android app hardcoded in colors.xml (#F2F2F7 grouped
-//  background, #007AFF/#0A84FF accent, #1C1C1E dark surfaces, …).
+//  Apple iPhone Duo & iPad adaptive home screen:
+//  - Layout decisions use horizontalSizeClass + available container size from
+//    GeometryReader — NEVER userInterfaceIdiom, UIScreen.main, or interfaceOrientation
+//    (per Apple "Preparing your app for iPhone Duo").
+//  - Compact / narrow envelope: inset-grouped List (unchanged iPhone look).
+//  - Wide envelope (Duo inner display, iPad, wide Split View): an even-column
+//    (2-column) card grid, placed inside DuoArrangementContainer so on iOS 27.1
+//    ArrangementView keeps panes clear of the center folding region.
+//  - Uses system NavigationStack navigation bar so on iPhone Duo the system
+//    presents navigation controls vertically on the side when appropriate.
 //
 
 import PhotosUI
@@ -18,56 +20,29 @@ import SwiftUI
 struct HomeView: View {
 
     @EnvironmentObject private var router: Router
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var pickedItem: PhotosPickerItem?
 
     var body: some View {
         NavigationStack(path: $router.path) {
-            ZStack {
-                // iPad: the list is capped at a readable width and centered;
-                // the grouped background fills the margins so the hidden
-                // list background blends in seamlessly (light & dark).
-                Color(uiColor: .systemGroupedBackground)
-                    .ignoresSafeArea()
-                List {
-                    Section("扫描") {
-                        actionRow(
-                            icon: "barcode.viewfinder",
-                            title: "连续扫码",
-                            description: "识别多种一维码与二维码",
-                            route: .scan(.continuous)
-                        )
-                        actionRow(
-                            icon: "qrcode.viewfinder",
-                            title: "扫二维码",
-                            description: "仅识别二维码，更快更准",
-                            route: .scan(.qrBox)
-                        )
-                        actionRow(
-                            icon: "viewfinder",
-                            title: "全屏识别",
-                            description: "全画面识别二维码",
-                            route: .scan(.qrFullScreen)
-                        )
-                        photoRow
-                    }
+            GeometryReader { proxy in
+                let available = proxy.size
+                let twoColumns = DuoLayout.usesTwoColumnGrid(
+                    availableSize: available,
+                    horizontalSizeClass: horizontalSizeClass
+                )
+                ZStack {
+                    Color(uiColor: .systemGroupedBackground)
+                        .ignoresSafeArea()
 
-                    Section("生成") {
-                        actionRow(
-                            icon: "qrcode",
-                            title: "生成二维码",
-                            description: "输入文字或链接，生成可扫二维码",
-                            route: .generateQR
-                        )
-                        actionRow(
-                            icon: "barcode",
-                            title: "生成条形码",
-                            description: "输入内容，生成 CODE_128 条码",
-                            route: .generateBarcode
-                        )
+                    if twoColumns {
+                        wideCardLayout
+                    } else {
+                        compactList
+                            .frame(maxWidth: 680)
+                            .frame(maxWidth: .infinity)
                     }
                 }
-                .scrollContentBackground(.hidden)
-                .frame(maxWidth: 720)
             }
             .navigationTitle("扫一扫")
             .navigationDestination(for: Route.self) { route in
@@ -85,17 +60,127 @@ struct HomeView: View {
         }
     }
 
-    // MARK: - Rows
+    // MARK: - Compact single-column list (outer display portrait / narrow split)
 
-    private func actionRow(icon: String, title: String, description: String, route: Route) -> some View {
+    private var compactList: some View {
+        List {
+            Section("扫描") {
+                actionLink(icon: "barcode.viewfinder", title: "连续扫码", description: "识别多种一维码与二维码", route: .scan(.continuous))
+                actionLink(icon: "qrcode.viewfinder", title: "扫二维码", description: "仅识别二维码，更快更准", route: .scan(.qrBox))
+                actionLink(icon: "viewfinder", title: "全屏识别", description: "全画面识别二维码", route: .scan(.qrFullScreen))
+                photoRow
+            }
+            Section("生成") {
+                actionLink(icon: "qrcode", title: "生成二维码", description: "输入文字或链接，生成可扫二维码", route: .generateQR)
+                actionLink(icon: "barcode", title: "生成条形码", description: "输入内容，生成 CODE_128 条码", route: .generateBarcode)
+            }
+        }
+        .scrollContentBackground(.hidden)
+    }
+
+    // MARK: - Wide layout: two peer regions (scan group | generate group) via ArrangementView
+
+    private var wideCardLayout: some View {
+        GeometryReader { geo in
+            let placement: DuoLayout.TwoPanePlacement = geo.size.width >= 920
+                ? .sideBySide
+                : .stackedVertical
+            let columns = [
+                GridItem(.flexible(), spacing: 14),
+                GridItem(.flexible(), spacing: 14)
+            ]
+
+            ScrollView {
+                DuoArrangementContainer(placement: placement) {
+                    // Primary pane: 扫描 (4 items → 2×2 even grid)
+                    VStack(alignment: .leading, spacing: 12) {
+                        sectionHeader("扫描")
+                        LazyVGrid(columns: columns, spacing: 14) {
+                            gridCard(icon: "barcode.viewfinder", title: "连续扫码", description: "识别多种一维码与二维码", route: .scan(.continuous))
+                            gridCard(icon: "qrcode.viewfinder", title: "扫二维码", description: "仅识别二维码，更快更准", route: .scan(.qrBox))
+                            gridCard(icon: "viewfinder", title: "全屏识别", description: "全画面识别二维码", route: .scan(.qrFullScreen))
+                            PhotosPicker(selection: $pickedItem, matching: .images, photoLibrary: .shared()) {
+                                cardLabel(icon: "photo", title: "相册识别", description: "从图片中识别条码")
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                } secondary: {
+                    // Secondary pane: 生成 (2 items → 2×1 even grid)
+                    VStack(alignment: .leading, spacing: 12) {
+                        sectionHeader("生成")
+                        LazyVGrid(columns: columns, spacing: 14) {
+                            gridCard(icon: "qrcode", title: "生成二维码", description: "输入文字或链接，生成可扫二维码", route: .generateQR)
+                            gridCard(icon: "barcode", title: "生成条形码", description: "输入内容，生成 CODE_128 条码", route: .generateBarcode)
+                        }
+                    }
+                }
+                .padding(.horizontal, 28)
+                .padding(.vertical, 20)
+                .frame(maxWidth: 1080)
+                .frame(maxWidth: .infinity)
+            }
+            .onChange(of: pickedItem) { item in
+                handlePickedItemChange(item)
+            }
+        }
+    }
+
+    private func sectionHeader(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(Color(uiColor: .secondaryLabel))
+            .padding(.leading, 4)
+    }
+
+    private func gridCard(icon: String, title: String, description: String, route: Route) -> some View {
+        NavigationLink(value: route) {
+            cardLabel(icon: icon, title: title, description: description)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func cardLabel(icon: String, title: String, description: String) -> some View {
+        HStack(spacing: 14) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Color(uiColor: .secondarySystemFill))
+                    .frame(width: 46, height: 46)
+                Image(systemName: icon)
+                    .font(.system(size: 21))
+                    .foregroundStyle(Color(uiColor: .label))
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(Color(uiColor: .label))
+                Text(description)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color(uiColor: .secondaryLabel))
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+            }
+            Spacer(minLength: 6)
+            Image(systemName: "chevron.right")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Color(uiColor: .tertiaryLabel))
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, minHeight: 88, alignment: .leading)
+        .background(
+            Color(uiColor: .secondarySystemGroupedBackground),
+            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+        )
+    }
+
+    // MARK: - Compact rows
+
+    private func actionLink(icon: String, title: String, description: String, route: Route) -> some View {
         NavigationLink(value: route) {
             rowLabel(icon: icon, title: title, description: description)
         }
     }
 
-    /// 相册识别 — PhotosPicker (PhotosUI), the standard iOS photo access;
-    /// no photo-library permission prompt needed. Manual chevron so the row
-    /// matches the NavigationLink rows (Android shows one on every row).
     private var photoRow: some View {
         PhotosPicker(
             selection: $pickedItem,
@@ -103,21 +188,12 @@ struct HomeView: View {
             photoLibrary: .shared()
         ) {
             HStack {
-                rowLabel(
-                    icon: "photo",
-                    title: "相册识别",
-                    description: "从图片中识别条码"
-                )
+                rowLabel(icon: "photo", title: "相册识别", description: "从图片中识别条码")
                 Spacer()
                 Image(systemName: "chevron.right")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(Color(uiColor: .tertiaryLabel))
             }
-        }
-        .onChange(of: pickedItem) { item in
-            guard let item else { return }
-            pickedItem = nil
-            Task { await handlePickedPhoto(item) }
         }
     }
 
@@ -143,14 +219,17 @@ struct HomeView: View {
         .padding(.vertical, 4)
     }
 
-    // MARK: - Photo decode
+    // MARK: - Photo decode (single handler for all pickers)
+
+    private func handlePickedItemChange(_ item: PhotosPickerItem?) {
+        guard let item else { return }
+        pickedItem = nil
+        Task { await handlePickedPhoto(item) }
+    }
 
     private func handlePickedPhoto(_ item: PhotosPickerItem) async {
-        // MainActivity.parsePhoto: bitmap load failure only logs and returns…
         guard let data = try? await item.loadTransferable(type: Data.self),
               let image = UIImage(data: data) else { return }
-        // …while a failed decode still opens the result page, which then shows
-        // 未识别到有效内容 (CodeUtils.parseCode → null → openScanResult(null)).
         let text = await ImageCodeReader.readCode(from: image)
         if PaymentQrRouter.openIfPaymentQr(text) { return }
         router.open(.result(text ?? ""))

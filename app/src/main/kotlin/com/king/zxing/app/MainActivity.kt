@@ -22,6 +22,7 @@ import android.os.Bundle
 import android.provider.MediaStore
 import android.util.Log
 import android.view.View
+import android.view.ViewGroup
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
@@ -47,10 +48,20 @@ class MainActivity : AppCompatActivity() {
     private lateinit var resultLauncher: ActivityResultLauncher<Intent>
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        TabletUi.installEarlyOrientation(this)
         super.onCreate(savedInstanceState)
         TabletUi.applyOrientation(this)
         setContentView(R.layout.activity_main)
-        TabletUi.applyContentWidth(this, findViewById(R.id.homeContent))
+        if (TabletUi.isTablet(this)) {
+            val content = findViewById<View>(R.id.homeContent)
+            // layout-w840dp 双列首页自带外层 constraintWidth_max 限宽居中，
+            // 只有窄于 840dp 的平板（命中 layout/activity_main.xml）才需要运行时列宽限制。
+            val inConstraintScroll = (content.parent as? View)?.parent is androidx.constraintlayout.widget.ConstraintLayout
+            if (!inConstraintScroll) {
+                TabletUi.applyMaxWidth(content, R.dimen.tablet_home_max_width)
+                applyTabletHomeMargins()
+            }
+        }
 
         resultLauncher = registerForActivityResult(
             ActivityResultContracts.StartActivityForResult()
@@ -69,6 +80,22 @@ class MainActivity : AppCompatActivity() {
             ActivityResultContracts.GetContent(),
             ::parsePhoto
         )
+    }
+
+    /**
+     * 平板首页：给限宽居中后的内容列左右留出呼吸边距，并在横屏/竖屏切换时自适应重算。
+     */
+    private fun applyTabletHomeMargins() {
+        val content = findViewById<View>(R.id.homeContent)
+        val marginH = resources.getDimensionPixelSize(R.dimen.space_12)
+        val padTop = resources.getDimensionPixelSize(R.dimen.space_24)
+        content.setPadding(content.paddingStart, padTop, content.paddingEnd, content.paddingBottom)
+        val lp = content.layoutParams as? ViewGroup.MarginLayoutParams
+        if (lp != null) {
+            lp.marginStart = marginH
+            lp.marginEnd = marginH
+            content.layoutParams = lp
+        }
     }
 
     private fun openScanResult(text: String?) {
