@@ -33,6 +33,7 @@ class EdgeSwipeBackController private constructor(
     private val activity: AppCompatActivity
 ) {
     private val surface: View = activity.window.decorView
+    private val contentView: View? = activity.findViewById(android.R.id.content)
     private val density = surface.resources.displayMetrics.density
     private val edgeWidth = 28f * density
     private val touchSlop = ViewConfiguration.get(activity).scaledTouchSlop
@@ -51,9 +52,46 @@ class EdgeSwipeBackController private constructor(
 
     private val outlineProvider = object : ViewOutlineProvider() {
         override fun getOutline(view: View, outline: Outline) {
-            outline.setRoundRect(0, 0, view.width, view.height, cornerRadius)
+            if (view.width > 0 && view.height > 0) {
+                outline.setRoundRect(0, 0, view.width, view.height, cornerRadius.coerceAtLeast(0f))
+            }
         }
     }
+
+    private fun clipTargets(): List<View> {
+        val targets = ArrayList<View>(3)
+        targets.add(surface)
+        contentView?.let { content ->
+            targets.add(content)
+            val contentGroup = content as? ViewGroup
+            if (contentGroup != null && contentGroup.childCount > 0) {
+                targets.add(contentGroup.getChildAt(0))
+            }
+        }
+        return targets
+    }
+
+    private fun prepareSurface() {
+        surface.elevation = 24f * density
+        clipTargets().forEach { target ->
+            target.outlineProvider = outlineProvider
+            target.clipToOutline = true
+        }
+    }
+
+    private fun updateOutlines() {
+        clipTargets().forEach { target ->
+            target.invalidateOutline()
+        }
+    }
+
+    private fun clearClip() {
+        clipTargets().forEach { target ->
+            target.clipToOutline = false
+            target.invalidateOutline()
+        }
+    }
+
 
     private val backCallback = object : OnBackPressedCallback(true) {
         override fun handleOnBackStarted(backEvent: BackEventCompat) {
@@ -102,9 +140,8 @@ class EdgeSwipeBackController private constructor(
         val generation = animationGeneration
         val startX = surface.translationX
         var cancelled = false
-        surface.clipToOutline = false
         cornerRadius = 0f
-        surface.invalidateOutline()
+        clearClip()
         animator = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = 350L
             interpolator = PathInterpolator(0.32f, 0.72f, 0f, 1f)
@@ -150,11 +187,6 @@ class EdgeSwipeBackController private constructor(
         prepareSurface()
     }
 
-    private fun prepareSurface() {
-        surface.elevation = 24f * density
-        surface.clipToOutline = true
-    }
-
     private fun apply(value: Float) {
         prepareSurface()
         progress = value.coerceIn(0f, 1f)
@@ -167,7 +199,7 @@ class EdgeSwipeBackController private constructor(
         surface.scaleY = easedScale
         surface.alpha = 1f
         cornerRadius = 32f * density * progress
-        surface.invalidateOutline()
+        updateOutlines()
     }
 
     private fun cancel() {
@@ -206,7 +238,7 @@ class EdgeSwipeBackController private constructor(
                 surface.scaleY = surface.scaleX
                 surface.alpha = 1f
                 cornerRadius = startRadius * (1f - p)
-                surface.invalidateOutline()
+                updateOutlines()
             }
             addListener(object : android.animation.AnimatorListenerAdapter() {
                 override fun onAnimationCancel(animation: android.animation.Animator) {
@@ -260,8 +292,7 @@ class EdgeSwipeBackController private constructor(
         surface.alpha = 1f
         surface.elevation = 0f
         cornerRadius = 0f
-        surface.clipToOutline = false
-        surface.invalidateOutline()
+        clearClip()
     }
 
     private fun installLegacyEdgeGesture() {
