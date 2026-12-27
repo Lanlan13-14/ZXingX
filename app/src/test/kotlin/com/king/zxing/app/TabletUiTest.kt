@@ -33,6 +33,7 @@ class TabletUiTest {
     fun clampedContentWidthRespectsBothParentAndMax() {
         assertEquals(640, TabletUi.clampedContentWidthPx(availableWidthPx = 1280, maxWidthPx = 640))
         assertEquals(500, TabletUi.clampedContentWidthPx(availableWidthPx = 500, maxWidthPx = 640))
-        assertEquals(0, TabletUi.clampedContentWidthPx(availableWidthPx = 0, maxWidthPx = 640))
+        // Before parent is measured (availableWidthPx == 0), fall back to maxWidthPx rather than 0.
+        assertEquals(640, TabletUi.clampedContentWidthPx(availableWidthPx = 0, maxWidthPx = 640))
     }
 }
