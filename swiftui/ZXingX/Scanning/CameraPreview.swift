@@ -2,12 +2,22 @@
 //  CameraPreview.swift
 //  ZXingX (iOS)
 //
-//  AVCaptureVideoPreviewLayer wrapped for SwiftUI (UIViewRepresentable is the
-//  standard bridge). Hosts the pinch gesture that drives videoZoomFactor.
+//  AVCaptureVideoPreviewLayer wrapped for SwiftUI (UIViewRepresentable bridge).
 //
+//  Apple iPhone Duo / orientation guidance compliance:
+//  - Does NOT read `windowScene.interfaceOrientation` or `UIDevice.orientation`
+//    to compute preview rotation or layout. Instead uses iOS 17+
+//    `AVCaptureDevice.RotationCoordinator`, which computes
+//    `videoRotationAngleForHorizonLevelPreview` relative to gravity and works
+//    seamlessly across iPhone, iPad, and iPhone Duo's inner/outer displays
+//    (where the display a camera faces can change on fold/unfold).
+//  - Rebinds the rotation coordinator whenever the active capture device or
+//    preview layer changes.
 
 import AVFoundation
+import Combine
 import SwiftUI
+import UIKit
 
 struct CameraPreview: UIViewRepresentable {
 
@@ -17,39 +27,62 @@ struct CameraPreview: UIViewRepresentable {
         }
 
         var previewLayer: AVCaptureVideoPreviewLayer {
-            // layerClass guarantees the cast.
             // swiftlint:disable:next force_cast
             layer as! AVCaptureVideoPreviewLayer
         }
 
+        private var rotationCoordinator: AVCaptureDevice.RotationCoordinator?
+        private var rotationCancellable: AnyCancellable?
+
+        var onRotationUpdated: (() -> Void)?
+
         override func layoutSubviews() {
             super.layoutSubviews()
-            // Keep metadata/preview orientation aligned with the interface.
-            // layoutSubviews fires on every rotation (frame change), which is
-            // what makes iPad landscape work without a notification observer.
+            applyHorizonLevelRotation()
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            applyHorizonLevelRotation()
+        }
+
+        func bindRotation(device: AVCaptureDevice?) {
+            guard let device else {
+                rotationCancellable = nil
+                rotationCoordinator = nil
+                return
+            }
+            if rotationCoordinator?.device == device {
+                applyHorizonLevelRotation()
+                return
+            }
+            let coordinator = AVCaptureDevice.RotationCoordinator(
+                device: device,
+                previewLayer: previewLayer
+            )
+            rotationCoordinator = coordinator
+            rotationCancellable = coordinator
+                .publisher(for: \.videoRotationAngleForHorizonLevelPreview)
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] _ in
+                    self?.applyHorizonLevelRotation()
+                    self?.onRotationUpdated?()
+                }
+            applyHorizonLevelRotation()
+        }
+
+        private func applyHorizonLevelRotation() {
             guard let connection = previewLayer.connection else { return }
-            let orientation = window?.windowScene?.interfaceOrientation ?? .portrait
-            let angle = CameraPreview.rotationAngle(for: orientation)
-            if connection.isVideoRotationAngleSupported(angle) {
+            let angle: CGFloat
+            if let coordinator = rotationCoordinator {
+                angle = coordinator.videoRotationAngleForHorizonLevelPreview
+            } else {
+                // Fallback only before device is attached: default portrait upright angle 90.
+                angle = 90
+            }
+            if connection.isVideoRotationAngleSupported(angle), connection.videoRotationAngle != angle {
                 connection.videoRotationAngle = angle
             }
-        }
-    }
-
-    /// videoRotationAngle for a given interface orientation.
-    ///
-    /// The camera buffer is sensor-native landscape; the angle counts the
-    /// clockwise rotation needed to make it upright. Anchor: portrait = 90.
-    /// UIInterfaceOrientation is name-mirrored against UIDeviceOrientation
-    /// (UI.landscapeLeft is the same physical pose as Device.landscapeRight),
-    /// which yields this table:
-    ///   portrait → 90, portraitUpsideDown → 270, landscapeLeft → 0, landscapeRight → 180
-    static func rotationAngle(for orientation: UIInterfaceOrientation) -> CGFloat {
-        switch orientation {
-        case .portraitUpsideDown: return 270
-        case .landscapeLeft: return 0
-        case .landscapeRight: return 180
-        default: return 90 // .portrait / .unknown
         }
     }
 
@@ -66,8 +99,11 @@ struct CameraPreview: UIViewRepresentable {
     }
 
     let session: AVCaptureSession
+    var captureDevice: AVCaptureDevice? = nil
     let onAttachLayer: (AVCaptureVideoPreviewLayer) -> Void
     let onPinch: (CGFloat, UIGestureRecognizer.State) -> Void
+    var onRotationUpdated: (() -> Void)? = nil
+    var onHostViewReady: ((UIView) -> Void)? = nil
 
     func makeCoordinator() -> Coordinator {
         Coordinator(onPinch: onPinch)
@@ -78,6 +114,7 @@ struct CameraPreview: UIViewRepresentable {
         view.backgroundColor = .black
         view.previewLayer.session = session
         view.previewLayer.videoGravity = .resizeAspectFill
+        view.onRotationUpdated = onRotationUpdated
 
         let pinch = UIPinchGestureRecognizer(
             target: context.coordinator,
@@ -85,9 +122,9 @@ struct CameraPreview: UIViewRepresentable {
         )
         view.addGestureRecognizer(pinch)
 
-        // Hand the layer to the controller for rectOfInterest / result-point
-        // coordinate conversion. Already on the main thread here.
         onAttachLayer(view.previewLayer)
+        view.bindRotation(device: captureDevice)
+        onHostViewReady?(view)
         return view
     }
 
@@ -95,5 +132,8 @@ struct CameraPreview: UIViewRepresentable {
         if uiView.previewLayer.session !== session {
             uiView.previewLayer.session = session
         }
+        uiView.onRotationUpdated = onRotationUpdated
+        uiView.bindRotation(device: captureDevice)
+        onHostViewReady?(uiView)
     }
 }

@@ -22,12 +22,17 @@ import com.king.zxing.analyze.QRCodeAnalyzer
  */
 class FullScreenQRCodeScanActivity : BarcodeCameraScanActivity() {
 
+    override fun isPopularTabletViewfinder(): Boolean = true
+
     override fun initUI() {
         super.initUI()
 
         // 设置取景框样式
         viewfinderView!!.setViewfinderStyle(ViewfinderStyle.POPULAR)
-
+        if (TabletUi.isTablet(this)) {
+            // 平板有界视口使用上方自定义顶栏，隐藏全屏识别的内置 label 以防重叠。
+            viewfinderView!!.setLabelText("")
+        }
     }
 
 

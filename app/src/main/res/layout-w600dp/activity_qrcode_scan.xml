@@ -1,0 +1,122 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  平板扫二维码布局（窗口宽度 >= 600dp）：
+  - 保留 vvLaserStyle="grid" 与 QRCodeScanActivity 的所有核心 ID。
+  - 提示文字由独立的居中 TextView（tvScanTip）承载，避免内置 label 偏右。
+-->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/scanRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#FF000000">
+
+    <FrameLayout
+        android:id="@+id/tabletScanViewport"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:layout_gravity="top|start"
+        android:background="#FF000000"
+        android:clipToOutline="true">
+
+        <androidx.camera.view.PreviewView
+            android:id="@+id/previewView"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            app:implementationMode="compatible" />
+
+        <com.king.view.viewfinderview.ViewfinderView
+            android:id="@+id/viewfinderView"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            app:vvLaserStyle="grid"
+            app:vvLabelText="" />
+
+        <TextView
+            android:id="@+id/tvScanTip"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top|center_horizontal"
+            android:gravity="center"
+            android:maxLines="2"
+            android:paddingStart="24dp"
+            android:paddingEnd="24dp"
+            android:shadowColor="#99000000"
+            android:shadowRadius="3"
+            android:text="@string/tips_scan_qr_code"
+            android:textColor="#FFFFFFFF"
+            android:textSize="@dimen/zxl_tablet_scan_tip_size"
+            android:visibility="visible" />
+
+        <ImageView
+            android:id="@+id/ivFlashlight"
+            android:layout_width="@dimen/zxl_tablet_torch_size"
+            android:layout_height="@dimen/zxl_tablet_torch_size"
+            android:layout_gravity="top|center_horizontal"
+            android:background="@drawable/zxl_bg_scan_circle_button"
+            android:contentDescription="@null"
+            android:padding="@dimen/zxl_tablet_torch_icon_padding"
+            android:src="@drawable/camera_scan_flashlight_selector" />
+
+        <ImageView
+            android:id="@+id/ivSwitchCamera"
+            android:layout_width="@dimen/zxl_tablet_switch_size"
+            android:layout_height="@dimen/zxl_tablet_switch_size"
+            android:layout_gravity="top|center_horizontal"
+            android:background="@drawable/zxl_bg_scan_circle_button"
+            android:contentDescription="@string/zxl_switch_camera"
+            android:padding="@dimen/zxl_tablet_switch_icon_padding"
+            android:src="@drawable/zxl_ic_switch_camera"
+            android:visibility="gone" />
+
+        <FrameLayout
+            android:id="@+id/tabletScanTopBar"
+            android:layout_width="match_parent"
+            android:layout_height="@dimen/zxl_tablet_toolbar_height"
+            android:layout_gravity="top"
+            android:background="#33000000"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp">
+
+            <ImageView
+                android:id="@+id/ivScanBack"
+                android:layout_width="@dimen/zxl_tablet_toolbar_icon_button"
+                android:layout_height="@dimen/zxl_tablet_toolbar_icon_button"
+                android:layout_gravity="start|center_vertical"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/zxl_back"
+                android:padding="10dp"
+                android:src="@drawable/zxl_ic_scan_back" />
+
+            <TextView
+                android:id="@+id/tvScanTitle"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:layout_marginStart="48dp"
+                android:layout_marginEnd="48dp"
+                android:ellipsize="end"
+                android:gravity="center"
+                android:maxLines="1"
+                android:text="@string/app_name"
+                android:textColor="#FFFFFFFF"
+                android:textSize="@dimen/zxl_tablet_title_size"
+                android:textStyle="bold" />
+        </FrameLayout>
+    </FrameLayout>
+
+    <View
+        android:id="@+id/screenFlashTop"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_gravity="top"
+        android:background="@android:color/white"
+        android:visibility="gone" />
+
+    <View
+        android:id="@+id/screenFlashBottom"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_gravity="bottom"
+        android:background="@android:color/white"
+        android:visibility="gone" />
+</FrameLayout>

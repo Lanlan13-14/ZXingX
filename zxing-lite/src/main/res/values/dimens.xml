@@ -2,4 +2,16 @@
 <resources>
     <dimen name="zxl_switch_camera_margin_bottom">96dp</dimen>
     <dimen name="zxl_switch_camera_padding">10dp</dimen>
+    <!-- 平板扫码 HUD 尺寸（仅 values-sw600dp 布局引用，手机布局不使用） -->
+    <dimen name="zxl_tablet_toolbar_height">56dp</dimen>
+    <dimen name="zxl_tablet_toolbar_icon_button">44dp</dimen>
+    <dimen name="zxl_tablet_toolbar_icon_draw">24dp</dimen>
+    <dimen name="zxl_tablet_title_size">17sp</dimen>
+    <dimen name="zxl_tablet_scan_tip_size">15sp</dimen>
+    <dimen name="zxl_tablet_scan_tip_margin_top">16dp</dimen>
+    <dimen name="zxl_tablet_torch_size">52dp</dimen>
+    <dimen name="zxl_tablet_torch_icon_padding">11dp</dimen>
+    <dimen name="zxl_tablet_switch_size">52dp</dimen>
+    <dimen name="zxl_tablet_switch_icon_padding">13dp</dimen>
+    <dimen name="zxl_tablet_switch_margin_bottom">28dp</dimen>
 </resources>

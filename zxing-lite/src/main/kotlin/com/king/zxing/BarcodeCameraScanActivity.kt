@@ -3,6 +3,7 @@ package com.king.zxing
 import android.Manifest
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -10,12 +11,16 @@ import android.os.SystemClock
 import android.view.View
 import android.view.animation.AccelerateInterpolator
 import android.view.animation.DecelerateInterpolator
+import android.widget.FrameLayout
+import android.widget.TextView
 import android.widget.Toast
 import androidx.annotation.IdRes
 import androidx.camera.core.CameraSelector
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.Observer
 import com.google.zxing.Result
 import com.king.camera.scan.BaseCameraScanActivity
@@ -28,7 +33,10 @@ import com.king.zxing.config.CameraSwitchTiming
 import com.king.zxing.config.FillLightPlan
 import com.king.zxing.config.LogicalMultiCameraConfig
 import com.king.zxing.config.MinimalCameraConfig
+import com.king.zxing.config.TabletScanLayoutPlan
+import com.king.zxing.config.TargetRotationCameraConfig
 import com.king.zxing.gesture.EdgeSwipeBackController
+import kotlin.math.roundToInt
 
 /**
  * 基于 ZXing 实现的扫码识别 - 相机扫描基类。
@@ -41,28 +49,28 @@ import com.king.zxing.gesture.EdgeSwipeBackController
  *
  * 1. Front/back switching: layouts may contain an `ivSwitchCamera` view (bottom
  *    center). Tapping it plays a rotateY card-flip on the preview and rebinds
- *    the opposite lens. The second half of the flip is held edge-on until the
- *    new preview produces a frame (or [CameraSwitchTiming.REVEAL_TIMEOUT_MS]
- *    elapses) so the animation never finishes on a black surface. The button
- *    is only shown when the device reports both cameras. Default facing is
- *    back; devices without a back camera (some pads/kiosks) start on the
- *    front camera automatically.
+ *    the opposite lens.
  *
  * 2. Bind-failure fallback: camera-scan's startCamera() swallows bind
  *    exceptions, so a failed bind (observed on some tablets/pads) otherwise
- *    leaves a silent black screen. A watchdog checks whether a camera got
- *    bound; if not, it escalates through [CameraFacingPlan]. Front-as-preferred
- *    starts on the minimal config — AdaptiveCameraConfig's 720p–1080p filter
- *    is what makes the front camera look "already flipped, still black."
+ *    leaves a silent black screen.
  *
  * 3. Screen flash ([FillLightPlan]): on cameras without a flash unit (front)
  *    the flashlight button lights two white bars (top/bottom) at full window
- *    brightness instead of the torch. The flashlight icon is self-managed
- *    (always visible) because camera-scan's ambient-light auto-hide would
- *    hide it exactly when the screen flash lights the room up.
+ *    brightness instead of the torch.
  *
- * 4. Tablets (sw600dp) are unlocked to FULL_SENSOR orientation; phones keep
- *    the manifest's portrait lock.
+ * 4. Tablet (sw600dp) adaptation:
+ *    - Orientation is set to FULL_SENSOR *before* framework Activity.onCreate
+ *      via addOnContextAvailableListener, bypassing the large-screen compat
+ *      policy that ignores runtime orientation changes from manifest-portrait apps.
+ *    - Tablet scanner layouts (`zxl_camera_scan_tablet` / `activity_qrcode_scan` in
+ *      `layout-w600dp`) host preview + viewfinder + HUD inside a centered, rounded
+ *      `tabletScanViewport`. Viewfinder frame, tip label, torch button and switch
+ *      button are positioned by [TabletScanLayoutPlan] so they never overlap and
+ *      never collide with the top bar or navigation bar in portrait or landscape.
+ *    - Phones keep fullscreen preview, unchanged layout, and portrait lock.
+ *    - Rotation on a tablet rebinds camera use cases with the current display
+ *      `targetRotation` so CameraX Preview & ImageAnalysis never go sideways.
  */
 abstract class BarcodeCameraScanActivity : BaseCameraScanActivity<Result>() {
 
@@ -108,15 +116,25 @@ abstract class BarcodeCameraScanActivity : BaseCameraScanActivity<Result>() {
     /** Generation so a late stream observer from a previous flip cannot reveal this one. */
     private var flipGeneration = 0
 
-    /**
-     * The previous camera's STREAMING state can linger until unbindAll
-     * takes effect. We only treat STREAMING as "new preview ready" after
-     * we have seen a non-STREAMING gap (or we started the flip already
-     * idle). Without this, a fast bind would flip open onto the old frame.
-     */
     private var flipSawStreamGap = false
 
     private var previewStreamObserver: Observer<PreviewView.StreamState>? = null
+
+    // ---- Tablet scanner viewport & rotation state ----
+    private var tabletScanViewport: View? = null
+    private var tvScanTip: TextView? = null
+    private var tabletHudConfigured = false
+
+    /** Last display rotation applied to camera config; -1 = not yet bound. */
+    private var appliedDisplayRotation = -1
+
+    /** Last window dimensions (px) used to size the tablet viewport. */
+    private var lastMeasuredScreenHeightPx = 0
+
+    private val relayoutRunnable = Runnable {
+        applyTabletViewportLayout(force = false)
+        updateHudPositions()
+    }
 
     private val flipPoll = object : Runnable {
         override fun run() {
@@ -129,11 +147,50 @@ abstract class BarcodeCameraScanActivity : BaseCameraScanActivity<Result>() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // 在 framework Activity.onCreate 之前设置方向：绕过 Manifest portrait 在大屏兼容模式下
+        // 被忽略 requestedOrientation 并强制套竖屏黑边的问题。
+        installEarlyTabletOrientation()
         super.onCreate(savedInstanceState)
-        // 平板（sw600dp）放开方向锁定；手机维持清单里的竖屏声明。
-        if (resources.getBoolean(R.bool.zxl_is_tablet)) {
-            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+        applyTabletOrientationIfNeeded()
+    }
+
+    /**
+     * 注册 OnContextAvailableListener：在 framework Activity.onCreate 设置 Window/方向之前执行。
+     * 提取为 open 便于覆写测试或宿主扩展；平板设 FULL_SENSOR，手机显式锁 PORTRAIT。
+     */
+    protected open fun installEarlyTabletOrientation() {
+        addOnContextAvailableListener {
+            applyTabletOrientationIfNeeded()
         }
+    }
+
+    private fun isTabletDevice(): Boolean {
+        return resources.getBoolean(R.bool.zxl_is_tablet)
+    }
+
+    private fun applyTabletOrientationIfNeeded() {
+        if (isTabletDevice()) {
+            runCatching {
+                if (requestedOrientation != ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR) {
+                    requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+                }
+            }
+        }
+    }
+
+    /** 平板下是否使用带 tabletScanViewport 的布局（由 layout-w600dp 限定符自动命中）。 */
+    protected open fun hasTabletScanViewport(): Boolean {
+        return tabletScanViewport != null
+    }
+
+    /** 子类使用 POPULAR 宽取景框时覆写为 true（默认 false 经典方框）。 */
+    protected open fun isPopularTabletViewfinder(): Boolean = false
+
+    override fun getLayoutId(): Int {
+        // Android 资源系统按窗口宽度限定符自动选择：
+        //   layout/zxl_camera_scan.xml         (w < 600dp，手机/窄分屏)
+        //   layout-w600dp/zxl_camera_scan.xml  (w >= 600dp，平板)
+        return R.layout.zxl_camera_scan
     }
 
     override fun initUI() {
@@ -149,42 +206,276 @@ abstract class BarcodeCameraScanActivity : BaseCameraScanActivity<Result>() {
         }
         screenFlashTop = findViewById(R.id.screenFlashTop)
         screenFlashBottom = findViewById(R.id.screenFlashBottom)
+        tabletScanViewport = findViewById(R.id.tabletScanViewport)
+        tvScanTip = findViewById(R.id.tvScanTip)
+
+        findViewById<View>(R.id.ivScanBack)?.setOnClickListener {
+            onTabletToolbarBack()
+        }
+        findViewById<TextView>(R.id.tvScanTitle)?.let { titleView ->
+            val appLabel = applicationInfo.loadLabel(packageManager)?.toString().orEmpty()
+            if (appLabel.isNotBlank()) {
+                titleView.text = appLabel
+            }
+        }
+
+        configureTabletViewfinder()
+        setupTabletInsetsAndLayoutListener()
         sizeScreenFlashViews()
         swipeBackController = EdgeSwipeBackController.install(this)
     }
 
-    /** 补光区域高度：上 20% / 下 25% 屏幕高，参考微信前置补光的占比。 */
+    /** 平板顶栏返回按钮行为；默认 finish()，子类可覆写为自定义返回动画。 */
+    protected open fun onTabletToolbarBack() {
+        onBackPressedDispatcher.onBackPressed()
+    }
+
+    private fun configureTabletViewfinder() {
+        val vf = viewfinderView ?: return
+        if (tabletScanViewport == null) return
+        // 平板取景框改用居中 TextView 显示提示文字，避免 ViewfinderView StaticLayout 偏右。
+        vf.setLabelText("")
+        // ViewfinderView.FrameGravity.TOP 对应 mValue = 2。
+        val topGravity = ViewfinderView.FrameGravity.values().firstOrNull {
+            it.name == "TOP"
+        } ?: return
+        vf.setFrameGravity(topGravity)
+    }
+
+    private fun setupTabletInsetsAndLayoutListener() {
+        val viewport = tabletScanViewport ?: return
+        // 记录系统栏 insets；具体布局由 applyTabletViewportLayout 按父容器尺寸统一计算。
+        var insetL = 0
+        var insetT = 0
+        var insetR = 0
+        var insetB = 0
+        ViewCompat.setOnApplyWindowInsetsListener(viewport) { _, insets ->
+            val sysBars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            insetL = sysBars.left
+            insetT = sysBars.top
+            insetR = sysBars.right
+            insetB = sysBars.bottom
+            applyTabletViewportLayout(
+                force = false,
+                insetLeft = insetL,
+                insetTop = insetT,
+                insetRight = insetR,
+                insetBottom = insetB
+            )
+            insets
+        }
+        viewport.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            applyTabletViewportLayout(
+                force = false,
+                insetLeft = insetL,
+                insetTop = insetT,
+                insetRight = insetR,
+                insetBottom = insetB
+            )
+            updateHudPositions()
+        }
+        mainHandler.post { applyTabletViewportLayout(force = true) }
+    }
+
+    private fun applyTabletViewportLayout(
+        force: Boolean,
+        insetLeft: Int = 0,
+        insetTop: Int = 0,
+        insetRight: Int = 0,
+        insetBottom: Int = 0
+    ) {
+        val viewport = tabletScanViewport ?: return
+        val parent = viewport.parent as? View ?: return
+        val rootW = if (parent.width > 0) parent.width else resources.displayMetrics.widthPixels
+        val rootH = if (parent.height > 0) parent.height else resources.displayMetrics.heightPixels
+        val density = resources.displayMetrics.density
+        val densityDp = resources.configuration.densityDpi / 160f
+
+        val availW = (rootW - insetLeft - insetRight).coerceAtLeast(1)
+        val availH = (rootH - insetTop - insetBottom).coerceAtLeast(1)
+
+        val bounded = TabletScanLayoutPlan.useBoundedViewport(
+            isTablet = isTabletDevice(),
+            windowWidthDp = (availW / densityDp).roundToInt(),
+            windowHeightDp = (availH / densityDp).roundToInt()
+        )
+
+        val rect = TabletScanLayoutPlan.computeViewport(availW, availH, density, bounded)
+        val finalLeft = insetLeft + rect.left
+        val finalTop = insetTop + rect.top
+
+        val params = viewport.layoutParams as? FrameLayout.LayoutParams ?: return
+        val changed = force ||
+            params.width != rect.width ||
+            params.height != rect.height ||
+            params.leftMargin != finalLeft ||
+            params.topMargin != finalTop
+
+        if (changed) {
+            params.width = rect.width
+            params.height = rect.height
+            params.leftMargin = finalLeft
+            params.topMargin = finalTop
+            params.gravity = android.view.Gravity.TOP or android.view.Gravity.START
+            viewport.layoutParams = params
+        }
+
+        // 大屏圆角卡片视口，小窗口（接近铺满）用直角。
+        val radiusDp = if (bounded) {
+            TabletScanLayoutPlan.VIEWPORT_CORNER_RADIUS_DP
+        } else {
+            0f
+        }
+        viewport.outlineProvider = object : android.view.ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: android.graphics.Outline) {
+                outline.setRoundRect(0, 0, view.width, view.height, radiusDp * density)
+            }
+        }
+        viewport.clipToOutline = true
+        viewport.invalidateOutline()
+
+        if (changed || !tabletHudConfigured) {
+            tabletHudConfigured = true
+            updateHudPositions()
+        }
+    }
+
+    /** 按 TabletScanLayoutPlan 计算取景框、提示、手电筒、切换镜头的位置并应用。 */
+    private fun updateHudPositions() {
+        val viewport = tabletScanViewport ?: return
+        val vpW = viewport.width
+        val vpH = viewport.height
+        if (vpW <= 0 || vpH <= 0) return
+        val density = resources.displayMetrics.density
+
+        val tipView = tvScanTip
+        val tipEnabled = tipView != null && !tipView.text.isNullOrBlank() &&
+            tipView.visibility != View.GONE
+
+        val geo = TabletScanLayoutPlan.computeScannerGeometry(
+            viewportWidthPx = vpW,
+            viewportHeightPx = vpH,
+            density = density,
+            hasTipLabel = tipEnabled,
+            popularStyle = isPopularTabletViewfinder()
+        )
+
+        viewfinderView?.let { vf ->
+            // 确保 frameWidth/frameHeight 显式等于计算值，旋转后 initFrame 不会沿用旧尺寸。
+            vf.setFrameWidth(geo.frameWidthPx)
+            vf.setFrameHeight(geo.frameHeightPx)
+            vf.setLabelText("")
+            // frameGravity = TOP 时 ViewfinderView 直接用 framePaddingTop 作为框顶绝对 Y。
+            vf.setFramePaddingTop(geo.frameTopPx)
+            vf.requestLayout()
+            vf.invalidate()
+        }
+
+        tipView?.let { tv ->
+            if (tv.text.isNullOrBlank()) {
+                tv.visibility = View.GONE
+            } else {
+                tv.visibility = View.VISIBLE
+                val fm = tv.paint.fontMetrics
+                val halfTextHeight = ((fm.descent - fm.ascent) / 2f).roundToInt()
+                val params = (tv.layoutParams as? FrameLayout.LayoutParams)?.apply {
+                    gravity = android.view.Gravity.TOP or android.view.Gravity.CENTER_HORIZONTAL
+                    topMargin = (geo.tipCenterYPx - halfTextHeight).roundToInt().coerceAtLeast(0)
+                    bottomMargin = 0
+                }
+                if (params != null) {
+                    tv.layoutParams = params
+                }
+            }
+        }
+
+        ivFlashlight?.let { torch ->
+            val heightPx = torch.layoutParams.height.takeIf { it > 0 }
+                ?: (TabletScanLayoutPlan.TORCH_BUTTON_SIZE_DP * density).roundToInt()
+            val params = (torch.layoutParams as? FrameLayout.LayoutParams)?.apply {
+                gravity = android.view.Gravity.TOP or android.view.Gravity.CENTER_HORIZONTAL
+                topMargin = (geo.torchCenterYPx - heightPx / 2f).roundToInt().coerceAtLeast(0)
+                bottomMargin = 0
+            }
+            if (params != null) torch.layoutParams = params
+        }
+
+        ivSwitchCamera?.let { sw ->
+            val heightPx = sw.layoutParams.height.takeIf { it > 0 }
+                ?: (TabletScanLayoutPlan.SWITCH_BUTTON_SIZE_DP * density).roundToInt()
+            val params = (sw.layoutParams as? FrameLayout.LayoutParams)?.apply {
+                gravity = android.view.Gravity.TOP or android.view.Gravity.CENTER_HORIZONTAL
+                topMargin = (geo.switchCenterYPx - heightPx / 2f).roundToInt().coerceAtLeast(0)
+                bottomMargin = 0
+            }
+            if (params != null) sw.layoutParams = params
+        }
+    }
+
+    /** 补光区域高度：上 20% / 下 25% 当前窗口高，参考微信前置补光的占比。 */
     private fun sizeScreenFlashViews() {
-        val height = resources.displayMetrics.heightPixels
+        val height = tabletScanViewport?.parent?.let { (it as? View)?.height }?.takeIf { it > 0 }
+            ?: resources.displayMetrics.heightPixels
         screenFlashTop?.layoutParams?.height = (height * SCREEN_FLASH_TOP_RATIO).toInt()
         screenFlashBottom?.layoutParams?.height = (height * SCREEN_FLASH_BOTTOM_RATIO).toInt()
     }
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        mainHandler.removeCallbacks(relayoutRunnable)
+        mainHandler.postDelayed(relayoutRunnable, 60L)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (isTabletDevice()) {
+            syncCameraRotationIfNeeded()
+            applyTabletViewportLayout(force = false)
+        }
+    }
+
+    /**
+     * 当平板显示方向发生 90° 档位变化时，重新绑定当前镜头的 CameraX use cases，
+     * 使 Preview targetRotation 与 ImageAnalysis targetRotation 和显示方向一致。
+     */
+    private fun syncCameraRotationIfNeeded() {
+        if (!isTabletDevice()) return
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) !=
+            PackageManager.PERMISSION_GRANTED
+        ) return
+        val currentRotation = display?.rotation ?: android.view.Surface.ROTATION_0
+        if (appliedDisplayRotation == currentRotation) return
+        appliedDisplayRotation = currentRotation
+        if (cameraScan?.camera != null && !isFinishing && !isDestroyed) {
+            applyCameraConfigForAttempt()
+            cameraScan?.startCamera()
+            scheduleBindWatchdog()
+        }
+    }
+
     override fun initCameraScan(cameraScan: CameraScan<Result>) {
         super.initCameraScan(cameraScan)
-        // CameraScan's default pinch recognizer calls CameraControl.setZoomRatio().
-        // CameraX/HAL owns any physical-lens transition behind that continuous zoom.
         cameraScan.setNeedTouchZoom(true)
-        // 手电筒图标改为常驻、由本类自管：继续挂在光照传感器上时，屏幕补光会把
-        // 环境照亮，管理器随即把图标隐藏——用户将无法再关掉补光。
         cameraScan.bindFlashlightView(null)
         ivFlashlight?.visibility = View.VISIBLE
         applyCameraConfigForAttempt()
         probeCameraAvailability()
     }
 
-    /**
-     * startCamera() is also called again after the camera permission is granted, so the
-     * watchdog is (re)armed here and in [requestCameraPermissionResult].
-     */
     override fun startCamera() {
         super.startCamera()
+        if (isTabletDevice()) {
+            appliedDisplayRotation = display?.rotation ?: android.view.Surface.ROTATION_0
+        }
         scheduleBindWatchdog()
     }
 
     override fun requestCameraPermissionResult(granted: Boolean) {
         super.requestCameraPermissionResult(granted)
         if (granted) {
+            applyCameraConfigForAttempt()
             scheduleBindWatchdog()
         }
     }
@@ -192,6 +483,7 @@ abstract class BarcodeCameraScanActivity : BaseCameraScanActivity<Result>() {
     override fun onDestroy() {
         mainHandler.removeCallbacks(bindWatchdog)
         mainHandler.removeCallbacks(flipPoll)
+        mainHandler.removeCallbacks(relayoutRunnable)
         detachPreviewStreamObserver()
         if (isScreenFlashOn) {
             setScreenFlash(false) // 恢复窗口亮度，避免带出到其它页面
@@ -203,27 +495,16 @@ abstract class BarcodeCameraScanActivity : BaseCameraScanActivity<Result>() {
         return MultiFormatAnalyzer()
     }
 
-    override fun getLayoutId(): Int {
-        return R.layout.zxl_camera_scan
-    }
-
     @IdRes
     open fun getViewfinderViewId(): Int {
         return R.id.viewfinderView
     }
 
-    /**
-     * 切换前置/后置按钮的 ID；布局中不包含该按钮时可返回 [View.NO_ID] 关闭此功能。
-     */
     @IdRes
     open fun getSwitchCameraViewId(): Int {
         return R.id.ivSwitchCamera
     }
 
-    /**
-     * 手电筒按钮：有闪光单元的摄像头走硬件 torch；没有（前置等）改为屏幕补光——
-     * 点亮上下两条白色区域并把窗口亮度拉满（微信/iOS 相机同款前置补光）。
-     */
     override fun onClickFlashlight() {
         val hasFlashUnit = cameraScan?.camera?.cameraInfo?.hasFlashUnit()
         if (FillLightPlan.useScreenFlash(currentLensFacing, hasFlashUnit)) {
@@ -236,13 +517,16 @@ abstract class BarcodeCameraScanActivity : BaseCameraScanActivity<Result>() {
     private fun setScreenFlash(on: Boolean) {
         if (on == isScreenFlashOn) return
         isScreenFlashOn = on
+        if (on) {
+            sizeScreenFlashViews()
+        }
         screenFlashTop?.visibility = if (on) View.VISIBLE else View.GONE
         screenFlashBottom?.visibility = if (on) View.VISIBLE else View.GONE
         ivFlashlight?.isSelected = on
         val attrs = window.attributes
         if (on) {
             if (savedScreenBrightness == null) savedScreenBrightness = attrs.screenBrightness
-            attrs.screenBrightness = 1.0f // BRIGHTNESS_OVERRIDE_FULL
+            attrs.screenBrightness = 1.0f
         } else {
             attrs.screenBrightness =
                 savedScreenBrightness ?: android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
@@ -251,15 +535,8 @@ abstract class BarcodeCameraScanActivity : BaseCameraScanActivity<Result>() {
         window.attributes = attrs
     }
 
-    /**
-     * 切换前置/后置摄像头。
-     *
-     * 绑定立刻开始（不再等 0→90° 播完），预览边翻边换。第二半程（−90°→0°）
-     * 等到新预览出第一帧再揭开，避免翻完对着黑屏空等。
-     */
     protected fun switchCameraFacing() {
         if (isFlipping) return
-        // 换镜头后原补光/闪光灯状态不再有效。
         setScreenFlash(false)
         ivFlashlight?.isSelected = false
 
@@ -275,9 +552,6 @@ abstract class BarcodeCameraScanActivity : BaseCameraScanActivity<Result>() {
         }
 
         beginFlip(preview)
-        // Bind in parallel with the first half of the flip — the previous
-        // sequence (animate 300ms, THEN startCamera) wasted a full half of
-        // the animation waiting to even ask CameraX for the other lens.
         cameraScan?.startCamera()
         scheduleBindWatchdog()
     }
@@ -291,7 +565,6 @@ abstract class BarcodeCameraScanActivity : BaseCameraScanActivity<Result>() {
         ivSwitchCamera?.isEnabled = false
 
         preview.animate().cancel()
-        // 透视强度对齐参考（perspective:1200px / 320px 卡片宽 ≈ 3.75）。
         preview.cameraDistance = preview.width * CameraSwitchTiming.FLIP_PERSPECTIVE_RATIO
         preview.animate()
             .rotationY(90f)
@@ -331,12 +604,6 @@ abstract class BarcodeCameraScanActivity : BaseCameraScanActivity<Result>() {
         previewStreamObserver = null
     }
 
-    /**
-     * The new preview is ready once CameraX reports a bound camera AND the
-     * PreviewView is streaming a *new* stream. STREAMING leftover from the
-     * previous camera is ignored until we have seen a non-STREAMING gap
-     * (unbindAll typically produces IDLE).
-     */
     private fun isNewPreviewReady(): Boolean {
         return CameraSwitchTiming.isNewPreviewReady(
             cameraBound = cameraScan?.camera != null,
@@ -374,10 +641,18 @@ abstract class BarcodeCameraScanActivity : BaseCameraScanActivity<Result>() {
     private fun applyCameraConfigForAttempt() {
         val step = CameraFacingPlan.step(preferredLensFacing, cameraStartAttempt)
         currentLensFacing = step.lensFacing
-        val config = if (step.useFullConfig) {
+        val baseConfig = if (step.useFullConfig) {
             LogicalMultiCameraConfig(this, step.lensFacing, true)
         } else {
             MinimalCameraConfig(step.lensFacing)
+        }
+        // 平板显式传入真实 display.rotation，防止 CameraScan 默认 ROTATION_0 导致横屏流方向错乱。
+        val config = if (isTabletDevice()) {
+            val rotation = display?.rotation ?: android.view.Surface.ROTATION_0
+            appliedDisplayRotation = rotation
+            TargetRotationCameraConfig(baseConfig, rotation)
+        } else {
+            baseConfig
         }
         cameraScan?.setCameraConfig(config)
     }
@@ -389,13 +664,12 @@ abstract class BarcodeCameraScanActivity : BaseCameraScanActivity<Result>() {
 
     private fun onBindWatchdog() {
         if (isFinishing || isDestroyed) return
-        // 权限未授予时不走降级：此时可能在等权限弹窗，摄像头为空是正常状态。
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) !=
             PackageManager.PERMISSION_GRANTED
         ) {
             return
         }
-        if (cameraScan?.camera != null) return // 绑定成功
+        if (cameraScan?.camera != null) return
         val maxAttempts = CameraFacingPlan.attemptCount(preferredLensFacing)
         if (cameraStartAttempt + 1 >= maxAttempts) {
             Toast.makeText(this, R.string.zxl_camera_open_failed, Toast.LENGTH_LONG).show()
@@ -407,12 +681,6 @@ abstract class BarcodeCameraScanActivity : BaseCameraScanActivity<Result>() {
         scheduleBindWatchdog()
     }
 
-    /**
-     * Probes which cameras the device actually has:
-     * - no back camera but a front one (some pads/kiosks) → default to front;
-     * - both present → show the switch button; otherwise keep it hidden.
-     * If the probe itself fails, assume both exist (previous behavior) and show the button.
-     */
     private fun probeCameraAvailability() {
         val future = ProcessCameraProvider.getInstance(this)
         future.addListener({
@@ -427,11 +695,13 @@ abstract class BarcodeCameraScanActivity : BaseCameraScanActivity<Result>() {
                 // 探测失败时保持默认假设，交给绑定降级链处理。
             }
             ivSwitchCamera?.visibility = if (hasBack && hasFront) View.VISIBLE else View.GONE
+            if (tabletScanViewport != null) {
+                updateHudPositions()
+            }
             if (!hasBack && hasFront &&
                 preferredLensFacing == CameraSelector.LENS_FACING_BACK &&
                 cameraScan?.camera == null
             ) {
-                // 无后置设备：直接把初始朝向改为前置，避免空等降级链。
                 preferredLensFacing = CameraSelector.LENS_FACING_FRONT
                 cameraStartAttempt = 0
                 applyCameraConfigForAttempt()

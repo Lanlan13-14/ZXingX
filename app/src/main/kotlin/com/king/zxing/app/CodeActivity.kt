@@ -54,10 +54,17 @@ class CodeActivity : AppCompatActivity() {
     private var lastContent: String = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        TabletUi.installEarlyOrientation(this)
         super.onCreate(savedInstanceState)
         TabletUi.applyOrientation(this)
         setContentView(R.layout.code_activity)
-        TabletUi.applyContentWidth(this, findViewById(R.id.scroll))
+        if (TabletUi.isTablet(this)) {
+            val scroll = findViewById<android.view.View>(R.id.scroll)
+            val lp = scroll.layoutParams as? androidx.constraintlayout.widget.ConstraintLayout.LayoutParams
+            if (lp == null || lp.width != 0) {
+                TabletUi.applyContentWidth(this, scroll, TabletUi.CONTENT_MAX_WIDTH_DP)
+            }
+        }
         swipeBack = EdgeSwipeBackController.install(this)
 
         ivCode = findViewById(R.id.ivCode)

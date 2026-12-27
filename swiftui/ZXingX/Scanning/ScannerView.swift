@@ -2,22 +2,60 @@
 //  ScannerView.swift
 //  ZXingX (iOS)
 //
-//  Full-screen scanner page (pushed in the shared NavigationStack, nav bar
-//  hidden — standard iOS camera-UI convention). Top overlay bar mirrors
-//  toolbar_capture.xml: back chevron + centered white "ZXingX" title.
-//
-//  Result flow mirrors the Android activities exactly:
-//  - continuous: result page pushes on top; popping it resumes analysis.
-//    Payment QRs open the payment app and analysis resumes on foregrounding
-//    (MultiFormatScanActivity.paymentAppOpened + onResume).
-//  - qrBox / qrFullScreen (single-shot): the scanner replaces itself with the
-//    result page (Android: setResult + finish, MainActivity opens the result
-//    page) so swiping back from the result lands on Home. Payment QRs just
-//    pop the scanner before jumping out.
-//
+//  Full-screen scanner page. Follows Apple's iPhone Duo guidelines:
+//  - Layout uses GeometryReader container size + horizontalSizeClass +
+//    live UIKit safeAreaInsets (which track vertical side bars and camera
+//    occlusions on Duo), never fixed screen sizes or interfaceOrientation.
+//  - Uses AVCaptureDevice.RotationCoordinator via CameraPreview so preview
+//    rotation stays gravity-level across displays and poses.
+//  - Respects ReservedRegion divisions/occlusions on iOS 27.1+.
 
 import AVFoundation
 import SwiftUI
+import UIKit
+
+/// Tracks the real UIKit safe-area insets of the hosting window/view.
+/// On iPhone Duo with vertical bars on one edge, UIKit reports that bar's width
+/// in `safeAreaInsets.left` or `safeAreaInsets.right` (or `.top` for status bar).
+private final class SafeAreaTrackingView: UIView {
+    var onInsetsChanged: ((UIEdgeInsets) -> Void)?
+
+    override func safeAreaInsetsDidChange() {
+        super.safeAreaInsetsDidChange()
+        onInsetsChanged?(safeAreaInsets)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        onInsetsChanged?(safeAreaInsets)
+    }
+}
+
+private struct SafeAreaProbe: UIViewRepresentable {
+    let onChange: (EdgeInsets) -> Void
+
+    func makeUIView(context: Context) -> SafeAreaTrackingView {
+        let v = SafeAreaTrackingView()
+        v.isUserInteractionEnabled = false
+        v.backgroundColor = .clear
+        v.onInsetsChanged = { insets in
+            let converted = EdgeInsets(
+                top: insets.top,
+                leading: insets.left,
+                bottom: insets.bottom,
+                trailing: insets.right
+            )
+            onChange(converted)
+        }
+        return v
+    }
+
+    func updateUIView(_ uiView: SafeAreaTrackingView, context: Context) {
+        uiView.onInsetsChanged = { insets in
+            onChange(EdgeInsets(top: insets.top, leading: insets.left, bottom: insets.bottom, trailing: insets.right))
+        }
+    }
+}
 
 struct ScannerView: View {
 
@@ -25,11 +63,10 @@ struct ScannerView: View {
 
     @EnvironmentObject private var router: Router
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @StateObject private var controller: CameraController
 
-    /// Card-flip angle for front/back switching (Android: previewView
-    /// rotationY 0→90, bind in parallel, hold edge-on until the new
-    /// session publishes a frame, then −90→0).
+    @State private var measuredSafeArea = EdgeInsets()
     @State private var flipAngle = 0.0
     @State private var isFlipping = false
     @State private var flipFirstHalfDone = false
@@ -44,60 +81,93 @@ struct ScannerView: View {
     }
 
     var body: some View {
-        // Full-screen GeometryReader so overlay coordinates and the preview
-        // layer's coordinate space (used for rectOfInterest conversion) match
-        // exactly, including notch / home-indicator areas.
-        GeometryReader { proxy in
-            ZStack {
-                Color.black
-
-                CameraPreview(
-                    session: controller.session,
-                    onAttachLayer: { layer in controller.attachPreviewLayer(layer) },
-                    onPinch: { scale, state in controller.handlePinch(scale: scale, phase: state) }
+        ToolbarVerticalEdgeReader { verticalBarEdge in
+            GeometryReader { proxy in
+                let reserved = ReservedRegionSupport.snapshot(from: proxy)
+                let effectiveSafeArea = mergedSafeArea(
+                    proxyInsets: proxy.safeAreaInsets,
+                    measured: measuredSafeArea
                 )
-                .rotation3DEffect(
-                    .degrees(flipAngle),
-                    axis: (x: 0, y: 1, z: 0),
-                    anchor: .center,
-                    perspective: 0.4
+                let geo = ScannerOverlayGeometry.compute(
+                    isFullScreenMode: mode == .qrFullScreen,
+                    hasTipLabel: mode == .qrBox,
+                    showsTorch: controller.isTorchAvailable || controller.isFrontCamera,
+                    showsSwitchCamera: controller.canSwitchCamera,
+                    size: proxy.size,
+                    horizontalSizeClass: horizontalSizeClass,
+                    safeArea: effectiveSafeArea,
+                    occlusions: reserved.occlusions,
+                    foldDivisions: reserved.divisions
                 )
 
-                // 前置补光：无闪光灯时点亮点上下两条白色区域（亮度由
-                // controller.setScreenFlash 拉满），与 Android 同款。
-                if controller.isScreenFlashOn {
-                    VStack(spacing: 0) {
-                        Rectangle()
-                            .fill(.white)
-                            .frame(height: proxy.size.height * 0.20)
-                        Spacer()
-                        Rectangle()
-                            .fill(.white)
-                            .frame(height: proxy.size.height * 0.25)
+                ZStack {
+                    Color.black
+
+                    // Safe area probe sits in an invisible point so it reports window insets.
+                    SafeAreaProbe { insets in
+                        if insets != measuredSafeArea {
+                            measuredSafeArea = insets
+                        }
                     }
-                    .ignoresSafeArea()
+                    .frame(width: 1, height: 1)
+                    .opacity(0.01)
                     .allowsHitTesting(false)
-                    .transition(.opacity)
-                }
 
-                ViewfinderOverlay(
-                    mode: mode,
-                    previewSize: proxy.size,
-                    resultPoint: controller.resultPoint,
-                    torchOn: controller.isTorchOn || controller.isScreenFlashOn,
-                    fillLightAvailable: controller.isTorchAvailable || controller.isFrontCamera,
-                    onToggleTorch: {
-                        let on = controller.isTorchOn || controller.isScreenFlashOn
-                        controller.setTorch(!on)
+                    CameraPreview(
+                        session: controller.session,
+                        captureDevice: controller.activeCaptureDevice,
+                        onAttachLayer: { layer in controller.attachPreviewLayer(layer) },
+                        onPinch: { scale, state in controller.handlePinch(scale: scale, phase: state) },
+                        onRotationUpdated: {
+                            controller.handlePreviewRotationUpdated()
+                            controller.updateAnalysisRect(
+                                previewBounds: CGRect(origin: .zero, size: proxy.size)
+                            )
+                        },
+                        onHostViewReady: { hostView in
+                            controller.attachHostView(hostView)
+                        }
+                    )
+                    .rotation3DEffect(
+                        .degrees(flipAngle),
+                        axis: (x: 0, y: 1, z: 0),
+                        anchor: .center,
+                        perspective: 0.4
+                    )
+
+                    if controller.isScreenFlashOn {
+                        VStack(spacing: 0) {
+                            Rectangle()
+                                .fill(.white)
+                                .frame(height: proxy.size.height * 0.20)
+                            Spacer()
+                            Rectangle()
+                                .fill(.white)
+                                .frame(height: proxy.size.height * 0.25)
+                        }
+                        .ignoresSafeArea()
+                        .allowsHitTesting(false)
+                        .transition(.opacity)
                     }
-                )
 
-                // Front/back switch, bottom center (Android: ivSwitchCamera at
-                // the bottom of zxl_camera_scan.xml). Only when the device has
-                // both cameras.
-                if controller.canSwitchCamera {
-                    VStack {
-                        Spacer()
+                    ViewfinderOverlay(
+                        mode: mode,
+                        previewSize: proxy.size,
+                        horizontalSizeClass: horizontalSizeClass,
+                        safeArea: effectiveSafeArea,
+                        occlusions: reserved.occlusions,
+                        foldDivisions: reserved.divisions,
+                        resultPoint: controller.resultPoint,
+                        torchOn: controller.isTorchOn || controller.isScreenFlashOn,
+                        fillLightAvailable: controller.isTorchAvailable || controller.isFrontCamera,
+                        showsSwitchCameraButton: controller.canSwitchCamera,
+                        onToggleTorch: {
+                            let on = controller.isTorchOn || controller.isScreenFlashOn
+                            controller.setTorch(!on)
+                        }
+                    )
+
+                    if controller.canSwitchCamera, let center = geo.switchCenter {
                         Button {
                             flipCamera()
                         } label: {
@@ -109,34 +179,33 @@ struct ScannerView: View {
                         }
                         .disabled(isFlipping)
                         .accessibilityLabel("切换前置/后置摄像头")
-                        .padding(.bottom, proxy.safeAreaInsets.bottom + 40)
+                        .position(x: center.x, y: center.y)
+                    }
+
+                    backControl(verticalBarEdge: verticalBarEdge, safeArea: effectiveSafeArea, containerWidth: proxy.size.width)
+
+                    if controller.state == .unauthorized {
+                        permissionCard
                     }
                 }
-
-                topBar(topInset: proxy.safeAreaInsets.top)
-
-                if controller.state == .unauthorized {
-                    permissionCard
+                .animation(.easeInOut(duration: 0.2), value: controller.isScreenFlashOn)
+                .onChange(of: proxy.size) { newSize in
+                    controller.handlePreviewRotationUpdated()
+                    controller.updateAnalysisRect(
+                        previewBounds: CGRect(origin: .zero, size: newSize)
+                    )
                 }
-            }
-            .animation(.easeInOut(duration: 0.2), value: controller.isScreenFlashOn)
-            .onChange(of: proxy.size) { newSize in
-                controller.updateAnalysisRect(
-                    previewBounds: CGRect(origin: .zero, size: newSize)
-                )
-            }
-            .onAppear {
-                controller.updateAnalysisRect(
-                    previewBounds: CGRect(origin: .zero, size: proxy.size)
-                )
+                .onAppear {
+                    controller.updateAnalysisRect(
+                        previewBounds: CGRect(origin: .zero, size: proxy.size)
+                    )
+                }
             }
         }
         .ignoresSafeArea()
         .toolbar(.hidden, for: .navigationBar)
         .onAppear {
             controller.onCodeScanned = { text, _ in handleDetected(text) }
-            // Returning from a pushed result page lands here as well:
-            // analysis resumes, matching setAnalyzeImage(true) on Android.
             controller.resumeAnalysis()
             controller.start()
         }
@@ -147,8 +216,6 @@ struct ScannerView: View {
             controller.stop()
         }
         .onChange(of: scenePhase) { phase in
-            // Back from WeChat/Alipay/PayPal: resume scanning
-            // (MultiFormatScanActivity.onResume with paymentAppOpened).
             if phase == .active {
                 controller.resumeAnalysis()
             }
@@ -158,14 +225,51 @@ struct ScannerView: View {
         }
     }
 
+    // MARK: - Safe area helpers
+
+    private func mergedSafeArea(proxyInsets: EdgeInsets, measured: EdgeInsets) -> EdgeInsets {
+        EdgeInsets(
+            top: max(proxyInsets.top, measured.top),
+            leading: max(proxyInsets.leading, measured.leading),
+            bottom: max(proxyInsets.bottom, measured.bottom),
+            trailing: max(proxyInsets.trailing, measured.trailing)
+        )
+    }
+
+    /// Back button placement:
+    /// - When the system presents vertical controls on a side (iPhone Duo vertical
+    ///   bar mode), follow that edge so navigation stays consistent with the
+    ///   Dynamic Island / status bar side (per HIG: top of vertical axis = primary
+    ///   navigation). Our custom overlay hides the system navigation bar, so we
+    ///   place our own back button along that same edge.
+    /// - Otherwise place it in the top-left inside safe areas.
+    private func backControl(verticalBarEdge: HorizontalEdge?, safeArea: EdgeInsets, containerWidth: CGFloat) -> some View {
+        let button = Button {
+            router.pop()
+        } label: {
+            Image(systemName: "chevron.left")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 44, height: 44)
+                .background(.black.opacity(0.35), in: Circle())
+                .contentShape(Circle())
+        }
+        .accessibilityLabel("返回")
+
+        let position: CGPoint
+        switch verticalBarEdge {
+        case .leading:
+            position = CGPoint(x: max(22, safeArea.leading / 2), y: safeArea.top + 64)
+        case .trailing:
+            position = CGPoint(x: containerWidth - max(22, safeArea.trailing / 2), y: safeArea.top + 64)
+        default:
+            position = CGPoint(x: safeArea.leading + 12 + 22, y: safeArea.top + 10 + 22)
+        }
+        return button.position(x: position.x, y: position.y)
+    }
+
     // MARK: - Camera switching (card flip)
 
-    /// rotateY flip like the reference card animation. Bind starts immediately
-    /// (in parallel with 0→90°) so the front HAL is already waking while the
-    /// card is turning. The second half (−90→0°) waits for `sessionEpoch` to
-    /// bump — i.e. configureSession finished — or for the reveal timeout.
-    /// Starting the second half on a timer is what made the animation finish
-    /// long before the front camera came up.
     private func flipCamera() {
         guard !isFlipping else { return }
         isFlipping = true
@@ -175,8 +279,6 @@ struct ScannerView: View {
         flipGeneration += 1
         let generation = flipGeneration
 
-        // Bind now, not at the 90° midpoint. The previous sequence wasted
-        // a full 300ms waiting to even ask AVFoundation for the other lens.
         controller.switchCamera()
 
         withAnimation(.easeIn(duration: Double(CameraController.flipHalfDurationMs) / 1000.0),
@@ -232,7 +334,6 @@ struct ScannerView: View {
 
     private func handleDetected(_ text: String) {
         if PaymentQrRouter.openIfPaymentQr(text) {
-            // Payment app opened. Single-shot scanners finish (Android).
             if !mode.isContinuous {
                 router.pop()
             }
@@ -244,37 +345,9 @@ struct ScannerView: View {
         case .qrBox:
             router.replaceTopWith(.result(text))
         case .qrFullScreen:
-            // displayResultPoint(): let the marker flash briefly, then finish.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
                 router.replaceTopWith(.result(text))
             }
-        }
-    }
-
-    // MARK: - Chrome
-
-    private func topBar(topInset: CGFloat) -> some View {
-        VStack {
-            ZStack {
-                Text("ZXingX")
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(.white)
-                HStack {
-                    Button {
-                        router.pop()
-                    } label: {
-                        Image(systemName: "chevron.left")
-                            .font(.system(size: 17, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .accessibilityLabel("返回")
-                    Spacer()
-                }
-            }
-            .padding(.top, topInset + 8)
-            Spacer()
         }
     }
 

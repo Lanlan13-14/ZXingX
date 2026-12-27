@@ -4,7 +4,12 @@
 交互按 iOS 习惯实现，全部使用 iOS 平台标准接口（无任何第三方依赖）。
 
 - SwiftUI 界面，跟随系统浅色/深色外观
-- 最低系统 iOS 17.0，Xcode 16+，仅 iPhone（竖屏）
+- 最低系统 iOS 17.0，Xcode 27.1+（iOS 27.1 SDK），支持 iPhone、iPad 与 iPhone Duo 原生横竖屏及折叠/展开自适应
+- iPhone Duo 适配（Apple 官方规范）：
+  - 构建环境：CI 的 iOS job 运行在 `xcode-27` runner（默认 Xcode 27.1），App 以 iOS 27.1 SDK 编译，原生利用内屏全屏区域并支持系统竖排工具栏。
+  - 布局规则：所有布局由 `GeometryReader` 容器尺寸、`horizontalSizeClass` 与实时 `safeAreaInsets` 决定，不使用 `UIScreen.main`、`userInterfaceIdiom`、`interfaceOrientation` 或固定设备尺寸。
+  - 折痕与保留区域：iOS 27.1+ 上使用 `ArrangementView(.split)` 与 `GeometryProxy.reservedRegions`（分折痕 division 与遮挡 occlusion）自动避开折痕及活跃摄像头遮挡区；旧系统回退到标准自适应布局。
+  - 摄像头与方向：预览角度由 iOS 17 `AVCaptureDevice.RotationCoordinator` 按重力水平计算；iOS 27.1+ 上使用 `AVCaptureDeviceDirectionCoordinator` 处理折叠/展开导致的摄像头朝向改变与镜像修正；补光亮度通过当前 `windowScene.screen` 动态读写。
 - Bundle ID `com.lanlan13.zxingx`，应用名 **ZXingX**，版本 1.0.0
 
 ## 功能映射（Android → iOS）

@@ -19,6 +19,7 @@
 //
 
 import AVFoundation
+import AVKit
 import UIKit
 
 @MainActor
@@ -54,6 +55,22 @@ final class CameraController: NSObject, ObservableObject {
     /// BarcodeCameraScanActivity.setScreenFlash.
     @Published private(set) var isScreenFlashOn = false
     private var savedScreenBrightness: CGFloat?
+    /// Dynamic reference to the view hosting the camera preview (Apple Duo guidance:
+    /// never read UIScreen.main statically; resolve screen from view.window?.windowScene).
+    private weak var hostPreviewView: UIView?
+
+    /// Active capture device published so SwiftUI's RotationCoordinator tracks
+    /// the exact camera currently producing frames (recreated on every switch).
+    @Published private(set) var activeCaptureDevice: AVCaptureDevice?
+
+    #if compiler(>=6.4)
+    @available(iOS 27.1, *)
+    private var directionCoordinator: AVCaptureDeviceDirectionCoordinator?
+    #endif
+
+    /// Mirroring override when a camera's position and its facing direction disagree
+    /// (iPhone Duo: rear camera can face the user when open on the other display).
+    private var mirrorOverride: Bool?
 
     /// Result marker shown by the full-screen scanner (displayResultPoint on
     /// Android). Preview-layer coordinates.
@@ -116,11 +133,24 @@ final class CameraController: NSObject, ObservableObject {
 
     func stop() {
         setScreenFlash(false) // 离开扫码页时恢复屏幕亮度
+        #if compiler(>=6.4)
+        if #available(iOS 27.1, *) {
+            directionCoordinator = nil
+        }
+        #endif
+        mirrorOverride = nil
         let session = self.session
         sessionQueue.async {
             if session.isRunning { session.stopRunning() }
         }
         state = .stopped
+    }
+
+    /// Called by the preview host so screen brightness and direction tracking use
+    /// the actual window/scene of the running app rather than `UIScreen.main`.
+    func attachHostView(_ view: UIView) {
+        hostPreviewView = view
+        startDirectionTrackingIfSupported(hostView: view)
     }
 
     /// Android: cameraScan.setAnalyzeImage(true) after the result page closes.
@@ -325,6 +355,7 @@ final class CameraController: NSObject, ObservableObject {
 
         Task { @MainActor in
             self.setScreenFlash(false) // 换镜头后原补光状态不再有效
+            self.activeCaptureDevice = device
             self.isFrontCamera = usedPosition == .front
             self.canSwitchCamera = switchable
             self.isTorchAvailable = device.hasTorch
@@ -334,7 +365,108 @@ final class CameraController: NSObject, ObservableObject {
             self.resultPoint = nil
             self.state = .running
             self.sessionEpoch += 1
+            self.applyMirroringOverride()
             self.applyAnalysisRectIfNeeded()
+        }
+    }
+
+    // MARK: - iPhone Duo camera direction tracking (iOS 27.1+)
+
+    /// Apple "Choosing a camera by the direction it faces": on iPhone Duo a camera's
+    /// `position` is fixed to its physical location, while the direction it faces
+    /// relative to your app's view changes on fold/unfold. Use AVCaptureDeviceDirectionCoordinator
+    /// when built with the iOS 27.1 SDK (and only on OS 27.1+). Virtual front camera
+    /// handles display-following on Duo automatically.
+    private func startDirectionTrackingIfSupported(hostView: UIView) {
+        #if compiler(>=6.4)
+        if #available(iOS 27.1, *) {
+            if directionCoordinator != nil { return }
+            // Track physical rear cameras; virtual front camera follows the active
+            // display on iPhone Duo automatically (per Apple docs).
+            let deviceTypes: [AVCaptureDevice.DeviceType] = [
+                .builtInTripleCamera,
+                .builtInDualWideCamera,
+                .builtInDualCamera,
+                .builtInWideAngleCamera
+            ]
+            directionCoordinator = AVCaptureDeviceDirectionCoordinator(
+                view: hostView,
+                deviceTypes: deviceTypes
+            ) { [weak self] map in
+                // Change handler is main-actor isolated; hop to an unstructured
+                // main-actor task so AVFoundation work stays off the callback stack.
+                Task { @MainActor in
+                    self?.handleDirectionMap(map)
+                }
+            }
+        }
+        #endif
+    }
+
+    #if compiler(>=6.4)
+    @available(iOS 27.1, *)
+    private func handleDirectionMap(_ map: AVCaptureDeviceDirectionMap) {
+        guard state == .running, let current = device else { return }
+        let forwardIDs = Set(map.forwardFacingDeviceDescriptors.map { $0.uniqueID })
+        let backwardIDs = Set(map.backwardFacingDeviceDescriptors.map { $0.uniqueID })
+
+        let isPosFront = current.position == .front
+        let facingForward = forwardIDs.contains(current.uniqueID)
+        let facingBackward = backwardIDs.contains(current.uniqueID)
+        if (facingForward && !isPosFront) || (facingBackward && isPosFront) {
+            mirrorOverride = facingForward
+        } else {
+            mirrorOverride = nil
+        }
+        applyMirroringOverride()
+
+        // Virtual front camera follows the active display automatically (Apple docs).
+        if current.isVirtualDevice { return }
+
+        if isFrontCamera, !facingForward,
+           let descriptor = map.forwardFacingDeviceDescriptors.first {
+            rebindDescriptorOnQueue(descriptor, treatAsFrontForUI: true)
+        } else if !isFrontCamera, !facingBackward,
+                  let descriptor = map.backwardFacingDeviceDescriptors.first {
+            rebindDescriptorOnQueue(descriptor, treatAsFrontForUI: false)
+        }
+    }
+
+    private func rebindDescriptorOnQueue(_ descriptor: AVCaptureDeviceDescriptor, treatAsFrontForUI: Bool) {
+        let session = self.session
+        sessionQueue.async {
+            // Resolve descriptor on the capture queue (Apple guidance).
+            guard let target = AVCaptureDevice(uniqueID: descriptor.uniqueID), session.isRunning else { return }
+            session.beginConfiguration()
+            let oldInputs = session.inputs
+            for input in oldInputs { session.removeInput(input) }
+            guard let newInput = try? AVCaptureDeviceInput(device: target),
+                  session.canAddInput(newInput) else {
+                for input in oldInputs { session.addInput(input) }
+                session.commitConfiguration()
+                return
+            }
+            session.addInput(newInput)
+            session.commitConfiguration()
+            Task { @MainActor in
+                self.device = target
+                self.activeCaptureDevice = target
+                self.isFrontCamera = treatAsFrontForUI
+                self.isTorchAvailable = target.hasTorch
+                self.isTorchOn = false
+                self.applyMirroringOverride()
+            }
+        }
+    }
+    #endif
+
+    private func applyMirroringOverride() {
+        guard let layer = previewLayer, let conn = layer.connection, conn.isVideoMirroringSupported else { return }
+        if let mirror = mirrorOverride {
+            conn.automaticallyAdjustsVideoMirroring = false
+            conn.isVideoMirrored = mirror
+        } else {
+            conn.automaticallyAdjustsVideoMirroring = true
         }
     }
 
@@ -371,31 +503,74 @@ final class CameraController: NSObject, ObservableObject {
 
     /// Called by the SwiftUI overlay whenever the preview geometry changes.
     /// rectOfInterest uses metadata coordinates; the preview layer performs
-    /// the standard conversion.
+    /// the standard conversion. When `areaRectRatio` is nil (full-area scan),
+    /// resets any previous rectOfInterest back to full frame.
     func updateAnalysisRect(previewBounds: CGRect) {
-        guard mode.analysisAreaRatio != nil else { return }
-        let side = min(previewBounds.width, previewBounds.height) * (mode.analysisAreaRatio ?? 1)
+        guard previewBounds.width > 0, previewBounds.height > 0 else { return }
+        lastPreviewBounds = previewBounds
+        guard let ratio = mode.analysisAreaRatio else {
+            pendingAnalysisRect = nil
+            if state == .running {
+                metadataOutput.rectOfInterest = CGRect(x: 0, y: 0, width: 1, height: 1)
+            }
+            return
+        }
+        // iPad: keep the analysis crop aligned with the visible viewfinder square
+        // (min short edge * frameRatio), not the oversized viewport diagonal.
+        let frameSide = min(previewBounds.width, previewBounds.height) * ratio
         let rect = CGRect(
-            x: previewBounds.midX - side / 2,
-            y: previewBounds.midY - side / 2,
-            width: side,
-            height: side
+            x: previewBounds.midX - frameSide / 2,
+            y: previewBounds.midY - frameSide / 2,
+            width: frameSide,
+            height: frameSide
         )
         pendingAnalysisRect = rect
         applyAnalysisRectIfNeeded()
     }
 
     private var pendingAnalysisRect: CGRect?
+    private var lastPreviewBounds: CGRect?
+
+    /// Syncs `metadataOutput` connection rotation with `previewLayer` and refreshes
+    /// `rectOfInterest`. Called on orientation / window-size updates so landscape
+    /// scanning crops the region the user actually sees inside the frame.
+    func handlePreviewRotationUpdated() {
+        guard state == .running, let layer = previewLayer else { return }
+        let orientation = layer.connection?.videoRotationAngle ?? 90
+        if let metadataConnection = metadataOutput.connection(with: .video),
+           metadataConnection.isVideoRotationAngleSupported(orientation) {
+            metadataConnection.videoRotationAngle = orientation
+        }
+        applyAnalysisRectIfNeeded()
+    }
 
     private func applyAnalysisRectIfNeeded() {
-        guard state == .running,
-              let rect = pendingAnalysisRect,
-              let layer = previewLayer else { return }
-        metadataOutput.rectOfInterest = layer.metadataOutputRectConverted(fromLayerRect: rect)
+        guard state == .running, let layer = previewLayer else { return }
+        // Keep metadata connection aligned with preview layer orientation first.
+        if let previewAngle = layer.connection?.videoRotationAngle,
+           let metadataConnection = metadataOutput.connection(with: .video),
+           metadataConnection.isVideoRotationAngleSupported(previewAngle) {
+            metadataConnection.videoRotationAngle = previewAngle
+        }
+        guard let rect = pendingAnalysisRect else {
+            metadataOutput.rectOfInterest = CGRect(x: 0, y: 0, width: 1, height: 1)
+            return
+        }
+        let converted = layer.metadataOutputRectConverted(fromLayerRect: rect)
+        // metadataOutputRectConverted can transiently exceed [0,1] mid-rotation;
+        // AVFoundation falls back to full-frame on out-of-range rects.
+        let x = min(max(converted.origin.x, 0), 1)
+        let y = min(max(converted.origin.y, 0), 1)
+        let w = min(max(converted.size.width, 0), 1 - x)
+        let h = min(max(converted.size.height, 0), 1 - y)
+        if w > 0.01, h > 0.01 {
+            metadataOutput.rectOfInterest = CGRect(x: x, y: y, width: w, height: h)
+        }
     }
 
     func attachPreviewLayer(_ layer: AVCaptureVideoPreviewLayer) {
         previewLayer = layer
+        applyMirroringOverride()
         applyAnalysisRectIfNeeded()
     }
 
@@ -430,20 +605,35 @@ final class CameraController: NSObject, ObservableObject {
 
     /// Front-facing fill light: white bars overlay (ScannerView) plus maximum
     /// screen brightness; the previous brightness is restored on off.
+    ///
+    /// Apple Duo guidance: never touch `UIScreen.main` (an app can move between
+    /// the inner and outer displays). Resolve brightness from the screen of the
+    /// window/scene that currently hosts the preview.
     func setScreenFlash(_ on: Bool) {
         guard on != isScreenFlashOn else { return }
         isScreenFlashOn = on
+        guard let screen = currentScreen() else { return }
         if on {
             if savedScreenBrightness == nil {
-                savedScreenBrightness = UIScreen.main.brightness
+                savedScreenBrightness = screen.brightness
             }
-            UIScreen.main.brightness = 1.0
+            screen.brightness = 1.0
         } else {
             if let saved = savedScreenBrightness {
-                UIScreen.main.brightness = saved
+                screen.brightness = saved
                 savedScreenBrightness = nil
             }
         }
+    }
+
+    private func currentScreen() -> UIScreen? {
+        if let window = hostPreviewView?.window {
+            return window.windowScene?.screen
+        }
+        // Fallback via connected foreground-active window scenes (never UIScreen.main).
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let active = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first
+        return active?.screen
     }
 
     // MARK: - Pinch zoom (双指缩放, multi-camera switchover is automatic)

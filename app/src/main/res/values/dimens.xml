@@ -37,4 +37,7 @@
     <dimen name="icon_button_size">44dp</dimen>
     <dimen name="action_row_height">56dp</dimen>
     <dimen name="card_icon_size">36dp</dimen>
+
+    <!-- 平板首页内容列最大宽度默认值（values-sw600dp 中同样覆盖为该值） -->
+    <dimen name="tablet_home_max_width">760dp</dimen>
 </resources>

@@ -1,0 +1,122 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  平板通用扫码布局（sw600dp / w600dp）：
+  - 相机预览与取景框放在居中的 tabletScanViewport 容器内，运行时按可用区域计算尺寸。
+  - 顶部提供明确的返回按钮 + 居中标题。
+  - 所有 ID 与 zxl_camera_scan.xml 中的核心 View 保持一致，并额外提供平板 HUD 控件。
+-->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/scanRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#FF000000">
+
+    <FrameLayout
+        android:id="@+id/tabletScanViewport"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:layout_gravity="top|start"
+        android:background="#FF000000"
+        android:clipToOutline="true">
+
+        <androidx.camera.view.PreviewView
+            android:id="@+id/previewView"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            app:implementationMode="compatible" />
+
+        <com.king.view.viewfinderview.ViewfinderView
+            android:id="@+id/viewfinderView"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            app:vvLabelText="" />
+
+        <TextView
+            android:id="@+id/tvScanTip"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top|center_horizontal"
+            android:gravity="center"
+            android:maxLines="2"
+            android:paddingStart="24dp"
+            android:paddingEnd="24dp"
+            android:shadowColor="#99000000"
+            android:shadowRadius="3"
+            android:textColor="#FFFFFFFF"
+            android:textSize="@dimen/zxl_tablet_scan_tip_size"
+            android:visibility="gone" />
+
+        <ImageView
+            android:id="@+id/ivFlashlight"
+            android:layout_width="@dimen/zxl_tablet_torch_size"
+            android:layout_height="@dimen/zxl_tablet_torch_size"
+            android:layout_gravity="top|center_horizontal"
+            android:background="@drawable/zxl_bg_scan_circle_button"
+            android:contentDescription="@null"
+            android:padding="@dimen/zxl_tablet_torch_icon_padding"
+            android:src="@drawable/camera_scan_flashlight_selector" />
+
+        <ImageView
+            android:id="@+id/ivSwitchCamera"
+            android:layout_width="@dimen/zxl_tablet_switch_size"
+            android:layout_height="@dimen/zxl_tablet_switch_size"
+            android:layout_gravity="top|center_horizontal"
+            android:background="@drawable/zxl_bg_scan_circle_button"
+            android:contentDescription="@string/zxl_switch_camera"
+            android:padding="@dimen/zxl_tablet_switch_icon_padding"
+            android:src="@drawable/zxl_ic_switch_camera"
+            android:visibility="gone" />
+
+        <FrameLayout
+            android:id="@+id/tabletScanTopBar"
+            android:layout_width="match_parent"
+            android:layout_height="@dimen/zxl_tablet_toolbar_height"
+            android:layout_gravity="top"
+            android:background="#33000000"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp">
+
+            <ImageView
+                android:id="@+id/ivScanBack"
+                android:layout_width="@dimen/zxl_tablet_toolbar_icon_button"
+                android:layout_height="@dimen/zxl_tablet_toolbar_icon_button"
+                android:layout_gravity="start|center_vertical"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/zxl_back"
+                android:padding="10dp"
+                android:src="@drawable/zxl_ic_scan_back" />
+
+            <TextView
+                android:id="@+id/tvScanTitle"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:layout_marginStart="48dp"
+                android:layout_marginEnd="48dp"
+                android:ellipsize="end"
+                android:gravity="center"
+                android:maxLines="1"
+                android:text="@string/zxl_scan_title"
+                android:textColor="#FFFFFFFF"
+                android:textSize="@dimen/zxl_tablet_title_size"
+                android:textStyle="bold" />
+        </FrameLayout>
+    </FrameLayout>
+
+    <!-- 前置补光：点亮上下两条白色区域（高度运行时按整屏比例设置） -->
+    <View
+        android:id="@+id/screenFlashTop"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_gravity="top"
+        android:background="@android:color/white"
+        android:visibility="gone" />
+
+    <View
+        android:id="@+id/screenFlashBottom"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_gravity="bottom"
+        android:background="@android:color/white"
+        android:visibility="gone" />
+</FrameLayout>

@@ -16,6 +16,8 @@
 
 ## 功能
 
+- 平板原生适配（Android `sw600dp` / `w600dp` / `w840dp` 与 iPad）：横竖屏旋转、可读宽度居中内容列、宽屏首页双列卡片、宽屏生成页左右双栏、居中带圆角扫码取景视口（控件防重叠）
+- iPhone Duo 原生适配（遵循 Apple HIG《Designing for iPhone Duo》与官方 Tech Talk）：使用 iOS 27.1 SDK 构建，按 `horizontalSizeClass` + 容器实际尺寸自适应布局（不按 `userInterfaceIdiom` / `interfaceOrientation` 决定布局，不读 `UIScreen.main`），iOS 27.1+ 下用系统 `ArrangementView` 与 `ReservedRegion` 避让折痕及前后摄保留区域，支持竖排系统控制条安全区与 `AVCaptureDeviceDirectionCoordinator` / `RotationCoordinator` 镜头方向与预览旋转跟随
 - 连续扫码 / 仅二维码 / 全屏识别 / 相册识图
 - 生成二维码 / 条形码：可输入任意内容，点生成后出图（二维码中心为 ZXingX 标识），可分享图片
 - 扫描结果页：返回、复制、分享，链接可打开
