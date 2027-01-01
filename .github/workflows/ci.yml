@@ -25,6 +25,11 @@ on:
         required: false
         default: false
         type: boolean
+      android_only:
+        description: "只发布 Android APK，跳过 iOS 构建和测试"
+        required: false
+        default: false
+        type: boolean
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
@@ -106,7 +111,9 @@ jobs:
   # 重签名后侧载；发布时由 release-ios job 把 ipa 附上 GitHub Release。
   build-ios:
     name: Build iOS (swiftui)
-    if: github.event_name != 'workflow_dispatch'
+    if: >-
+      (github.event_name == 'pull_request' && !contains(github.event.pull_request.title, '[skip ios]')) ||
+      (github.event_name == 'push' && !contains(github.event.head_commit.message, '[skip ios]'))
     # iPhone Duo native adaptation requires building with the iOS 27.1 SDK.
     # `xcode-27` defaults to Xcode 27.1 and includes the iPhone Duo simulator.
     runs-on: xcode-27
@@ -284,6 +291,9 @@ jobs:
       - name: Run unit tests
         run: ./gradlew :zxing-lite:testDebugUnitTest :app:testDebugUnitTest --stacktrace --no-daemon
 
+      - name: Verify tablet layouts
+        run: python3 scripts/validate_tablet_duo_contract.py
+
       - name: Assemble release APK
         run: ./gradlew :app:assembleRelease --stacktrace --no-daemon
 
@@ -315,7 +325,7 @@ jobs:
             - versionCode: `${{ steps.ver.outputs.code }}`
             - commit: `${{ github.sha }}`
             - Android: `ZXingX-${{ steps.ver.outputs.tag }}.apk`
-            - iOS: `ZXingX-${{ steps.ver.outputs.tag }}-unsigned.ipa`（未签名，需用自有证书 / AltStore / Sideloadly 等重签名后侧载）
+            ${{ !inputs.android_only && format('- iOS: `ZXingX-{0}-unsigned.ipa`（未签名，需重签后侧载）', steps.ver.outputs.tag) || '' }}
           draft: false
           prerelease: ${{ github.event.inputs.prerelease == 'true' }}
           files: ${{ steps.apk.outputs.path }}
@@ -328,7 +338,7 @@ jobs:
   # GitHub Release 已存在，再用 gh CLI 只追加上传附件、不动 release 元数据。
   release-ios:
     name: Release iOS (unsigned IPA)
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && !inputs.android_only
     needs: release
     runs-on: xcode-27
     timeout-minutes: 60
