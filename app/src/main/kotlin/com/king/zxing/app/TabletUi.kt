@@ -1,7 +1,6 @@
 package com.king.zxing.app
 
 import android.app.Activity
-import android.content.pm.ActivityInfo
 import android.graphics.Outline
 import android.view.Gravity
 import android.view.View
@@ -9,7 +8,6 @@ import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.widget.FrameLayout
 import android.widget.LinearLayout
-import androidx.appcompat.app.AppCompatActivity
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.coordinatorlayout.widget.CoordinatorLayout
 import kotlin.math.max
@@ -17,11 +15,7 @@ import kotlin.math.min
 
 /**
  * 平板（sw600dp）适配：
- * - 手机保持清单里的竖屏锁定；平板通过 [installEarlyOrientation] 在
- *   `super.onCreate` 执行 framework `Activity.onCreate` **之前**（AndroidX
- *   `addOnContextAvailableListener` 回调）即声明 `FULL_SENSOR` 非固定方向，
- *   避开大屏兼容策略（AppCompatOrientationPolicy / Camera Compat）对
- *   “Manifest 固定 portrait 却运行时再改方向”的忽略与强制竖屏 letterbox。
+ * - 平板方向由系统处理，布局随窗口尺寸变化。
  * - 大屏上把内容列限制到可读宽度并居中；宽度按**父容器实际可用宽度**计算，
  *   而不是整块物理屏幕 `displayMetrics.widthPixels`，因此在分屏、自由窗口、
  *   平板竖屏、平板横屏下都不会超宽或偏右。
@@ -62,40 +56,6 @@ object TabletUi {
     fun clampedContentWidthPx(availableWidthPx: Int, maxWidthPx: Int): Int {
         if (availableWidthPx <= 0 || maxWidthPx <= 0) return max(0, maxWidthPx)
         return min(availableWidthPx, maxWidthPx)
-    }
-
-    /**
-     * 在 Activity `onCreate` 的最开头（`super.onCreate` 之前）调用。
-     * 借助 ComponentActivity 的 `OnContextAvailableListener`，在 framework
-     * `Activity.onCreate` 配置 Window / 方向前同步写入非固定方向。
-     */
-    fun installEarlyOrientation(activity: AppCompatActivity) {
-        activity.addOnContextAvailableListener {
-            applyPreCreateOrientation(activity)
-        }
-    }
-
-    /**
-     * 在平板上请求非固定方向，让 WMS 在首次方向决策前就放行横竖屏与全窗口；
-     * 手机显式维持竖屏锁定。幂等：方向已相同时不重复调用 setRequestedOrientation。
-     */
-    fun applyPreCreateOrientation(activity: Activity) {
-        val tablet = activity.resources.getBoolean(R.bool.is_tablet)
-        val target = if (tablet) {
-            ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
-        } else {
-            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-        }
-        runCatching {
-            if (activity.requestedOrientation != target) {
-                activity.requestedOrientation = target
-            }
-        }
-    }
-
-    /** 兼容旧调用点：在 onCreate 中再次确认方向。 */
-    fun applyOrientation(activity: Activity) {
-        applyPreCreateOrientation(activity)
     }
 
     /** 按 dimen 资源限制最大宽度并水平居中（仅平板生效）。 */

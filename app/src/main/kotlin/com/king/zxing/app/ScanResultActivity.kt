@@ -28,9 +28,7 @@ class ScanResultActivity : AppCompatActivity() {
     private lateinit var swipeBack: EdgeSwipeBackController
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        TabletUi.installEarlyOrientation(this)
         super.onCreate(savedInstanceState)
-        TabletUi.applyOrientation(this)
         setContentView(R.layout.activity_scan_result)
         // 平板布局（layout-w600dp）已通过 layout_constraintWidth_max 限宽居中，
         // 此处仅在平板未命中平板布局（如特殊配置）时兜底；手机不执行任何宽度修改。

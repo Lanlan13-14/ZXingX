@@ -67,6 +67,31 @@ jobs:
       - name: Assemble debug APK
         run: ./gradlew :app:assembleDebug --stacktrace --no-daemon
 
+      - name: Verify tablet layouts
+        run: python3 scripts/validate_tablet_duo_contract.py
+
+      - name: Enable KVM for tablet rotation test
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Reproduce old crash and test fixed APK on Android tablet
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          profile: pixel_tablet
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: |
+            curl -fLsS --retry 3 https://github.com/Lanlan13-14/ZXingX/releases/download/v1.0.20/ZXingX-v1.0.20.apk -o "$RUNNER_TEMP/zxingx-v1.0.20.apk"
+            adb install "$RUNNER_TEMP/zxingx-v1.0.20.apk"
+            bash scripts/test_tablet_rotation.sh baseline
+            adb uninstall com.lanlan13.zxingx
+            adb install -g app/build/outputs/apk/debug/app-debug.apk
+            bash scripts/test_tablet_rotation.sh fixed
+
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
