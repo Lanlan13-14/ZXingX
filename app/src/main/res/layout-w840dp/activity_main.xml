@@ -2,12 +2,13 @@
 <!--
   宽屏平板首页（窗口宽度 >= 840dp，典型为横屏平板）：
   - “扫描”4 个入口排为 2×2 双列卡片，“生成”2 个入口排为双列卡片，一屏完整展示无需滚动。
-  - 内容整体限宽 1120dp 居中；所有 View ID 与手机版 activity_main.xml 完全一致。
+  - 内容整体限宽 1120dp 居中。子视图 ID 与手机版一致；根容器类型不同，
+    必须使用独立 ID，避免旋转时恢复 CoordinatorLayout 的 Parcelable 状态。
 -->
 <androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
-    android:id="@+id/root"
+    android:id="@+id/homeWideRoot"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/colorBackground"

@@ -17,6 +17,7 @@ package com.king.zxing.app
 
 import android.annotation.SuppressLint
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.os.Bundle
 import android.provider.MediaStore
@@ -48,9 +49,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var resultLauncher: ActivityResultLauncher<Intent>
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        TabletUi.installEarlyOrientation(this)
         super.onCreate(savedInstanceState)
-        TabletUi.applyOrientation(this)
+        // Leave tablets to the system; only the opaque phone launcher requests portrait.
+        if (!TabletUi.isTablet(this) && requestedOrientation != ActivityInfo.SCREEN_ORIENTATION_PORTRAIT) {
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
         setContentView(R.layout.activity_main)
         if (TabletUi.isTablet(this)) {
             val content = findViewById<View>(R.id.homeContent)

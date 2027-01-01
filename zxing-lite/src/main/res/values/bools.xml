@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- sw600dp 覆盖为 true：手机锁竖屏，平板跟随传感器（含横屏）。 -->
+    <!-- sw600dp 覆盖为 true：启用平板扫码适配。 -->
     <bool name="zxl_is_tablet">false</bool>
     <!-- 平板扫码页是否使用带顶部栏/圆角卡片的有界视口布局。 -->
     <bool name="zxl_tablet_scan_layout">false</bool>

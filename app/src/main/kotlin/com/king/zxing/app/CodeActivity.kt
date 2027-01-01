@@ -54,9 +54,7 @@ class CodeActivity : AppCompatActivity() {
     private var lastContent: String = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        TabletUi.installEarlyOrientation(this)
         super.onCreate(savedInstanceState)
-        TabletUi.applyOrientation(this)
         setContentView(R.layout.code_activity)
         if (TabletUi.isTablet(this)) {
             val scroll = findViewById<android.view.View>(R.id.scroll)
