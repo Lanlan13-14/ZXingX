@@ -25,9 +25,17 @@ def main() -> int:
     phone_result = ANDROID_APP / "res/layout/activity_scan_result.xml"
     phone_code = ANDROID_APP / "res/layout/code_activity.xml"
 
-    checks["w840dp home exists"] = (ANDROID_APP / "res/layout-w840dp/activity_main.xml").exists()
-    checks["w840dp home keeps all phone IDs"] = (
-        ids_of(ANDROID_APP / "res/layout-w840dp/activity_main.xml") == ids_of(phone_home)
+    wide_home = ANDROID_APP / "res/layout-w840dp/activity_main.xml"
+    name_attr = "{http://schemas.android.com/apk/res/android}id"
+    phone_root, wide_root = (ET.parse(path).getroot() for path in (phone_home, wide_home))
+    phone_root_id = phone_root.attrib[name_attr].split("/")[-1]
+    wide_root_id = wide_root.attrib[name_attr].split("/")[-1]
+    checks["w840dp home keeps all phone child IDs"] = (
+        ids_of(wide_home) - {wide_root_id} == ids_of(phone_home) - {phone_root_id}
+    )
+    checks["home variants with different root classes use distinct state IDs"] = (
+        phone_root.tag == wide_root.tag or
+        (phone_root_id not in ids_of(wide_home) and wide_root_id not in ids_of(phone_home))
     )
     checks["w600dp result keeps all phone IDs"] = (
         ids_of(ANDROID_APP / "res/layout-w600dp/activity_scan_result.xml") == ids_of(phone_result)
@@ -66,8 +74,12 @@ def main() -> int:
         "android.window.PROPERTY_CAMERA_COMPAT_ALLOW_FORCE_ROTATION" in manifest
     )
 
-    # 4. Phone behavior unchanged: phone layout files were NOT edited (only new w* directories added).
-    checks["phone home still locks portrait in manifest"] = 'android:screenOrientation="portrait"' in manifest
+    # 4. Let the system rotate tablet windows, including translucent child activities.
+    activity_nodes = ET.fromstring(manifest).findall("./application/activity")
+    orientation_attr = "{http://schemas.android.com/apk/res/android}screenOrientation"
+    checks["no fixed manifest orientation blocks tablet rotation"] = bool(activity_nodes) and all(
+        orientation_attr not in activity.attrib for activity in activity_nodes
+    )
 
     # 5. iPhone Duo: built with Xcode 27.1 runner, uses size classes, ArrangementView & ReservedRegion.
     ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")

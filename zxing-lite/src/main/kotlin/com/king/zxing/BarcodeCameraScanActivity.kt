@@ -1,13 +1,12 @@
 package com.king.zxing
 
 import android.Manifest
-import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
-import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.view.Surface
 import android.view.View
 import android.view.animation.AccelerateInterpolator
 import android.view.animation.DecelerateInterpolator
@@ -60,15 +59,13 @@ import kotlin.math.roundToInt
  *    brightness instead of the torch.
  *
  * 4. Tablet (sw600dp) adaptation:
- *    - Orientation is set to FULL_SENSOR *before* framework Activity.onCreate
- *      via addOnContextAvailableListener, bypassing the large-screen compat
- *      policy that ignores runtime orientation changes from manifest-portrait apps.
+ *    - Orientation follows the host window.
  *    - Tablet scanner layouts (`zxl_camera_scan_tablet` / `activity_qrcode_scan` in
  *      `layout-w600dp`) host preview + viewfinder + HUD inside a centered, rounded
  *      `tabletScanViewport`. Viewfinder frame, tip label, torch button and switch
  *      button are positioned by [TabletScanLayoutPlan] so they never overlap and
  *      never collide with the top bar or navigation bar in portrait or landscape.
- *    - Phones keep fullscreen preview, unchanged layout, and portrait lock.
+ *    - Phones keep the fullscreen preview and existing layout.
  *    - Rotation on a tablet rebinds camera use cases with the current display
  *      `targetRotation` so CameraX Preview & ImageAnalysis never go sideways.
  */
@@ -146,37 +143,13 @@ abstract class BarcodeCameraScanActivity : BaseCameraScanActivity<Result>() {
         }
     }
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        // 在 framework Activity.onCreate 之前设置方向：绕过 Manifest portrait 在大屏兼容模式下
-        // 被忽略 requestedOrientation 并强制套竖屏黑边的问题。
-        installEarlyTabletOrientation()
-        super.onCreate(savedInstanceState)
-        applyTabletOrientationIfNeeded()
-    }
+    private fun isTabletDevice(): Boolean = resources.getBoolean(R.bool.zxl_is_tablet)
 
-    /**
-     * 注册 OnContextAvailableListener：在 framework Activity.onCreate 设置 Window/方向之前执行。
-     * 提取为 open 便于覆写测试或宿主扩展；平板设 FULL_SENSOR，手机显式锁 PORTRAIT。
-     */
-    protected open fun installEarlyTabletOrientation() {
-        addOnContextAvailableListener {
-            applyTabletOrientationIfNeeded()
-        }
-    }
-
-    private fun isTabletDevice(): Boolean {
-        return resources.getBoolean(R.bool.zxl_is_tablet)
-    }
-
-    private fun applyTabletOrientationIfNeeded() {
-        if (isTabletDevice()) {
-            runCatching {
-                if (requestedOrientation != ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR) {
-                    requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
-                }
-            }
-        }
-    }
+    // View.getDisplay() is available on all supported Android versions and uses the
+    // scanner window’s actual display. During initial attachment it can still be null.
+    @Suppress("DEPRECATION")
+    private fun scannerDisplayRotation(): Int =
+        window.decorView.display?.rotation ?: windowManager.defaultDisplay?.rotation ?: Surface.ROTATION_0
 
     /** 平板下是否使用带 tabletScanViewport 的布局（由 layout-w600dp 限定符自动命中）。 */
     protected open fun hasTabletScanViewport(): Boolean {
@@ -445,7 +418,7 @@ abstract class BarcodeCameraScanActivity : BaseCameraScanActivity<Result>() {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) !=
             PackageManager.PERMISSION_GRANTED
         ) return
-        val currentRotation = display?.rotation ?: android.view.Surface.ROTATION_0
+        val currentRotation = scannerDisplayRotation()
         if (appliedDisplayRotation == currentRotation) return
         appliedDisplayRotation = currentRotation
         if (cameraScan?.camera != null && !isFinishing && !isDestroyed) {
@@ -467,7 +440,7 @@ abstract class BarcodeCameraScanActivity : BaseCameraScanActivity<Result>() {
     override fun startCamera() {
         super.startCamera()
         if (isTabletDevice()) {
-            appliedDisplayRotation = display?.rotation ?: android.view.Surface.ROTATION_0
+            appliedDisplayRotation = scannerDisplayRotation()
         }
         scheduleBindWatchdog()
     }
@@ -648,7 +621,7 @@ abstract class BarcodeCameraScanActivity : BaseCameraScanActivity<Result>() {
         }
         // 平板显式传入真实 display.rotation，防止 CameraScan 默认 ROTATION_0 导致横屏流方向错乱。
         val config = if (isTabletDevice()) {
-            val rotation = display?.rotation ?: android.view.Surface.ROTATION_0
+            val rotation = scannerDisplayRotation()
             appliedDisplayRotation = rotation
             TargetRotationCameraConfig(baseConfig, rotation)
         } else {
